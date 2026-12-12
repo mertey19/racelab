@@ -69,6 +69,7 @@ export type Entry = {
   Conflicts: number;
 };
 export type Frame = Dist & {
+  Workers?: { Connected: number; Target: number; Limit: number };
   WorkerQueries: number;
   FaultTarget: number;
   RecoveryMS?: number;

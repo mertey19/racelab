@@ -59,19 +59,18 @@ func publish(ctx context.Context, p *pgxpool.Pool, ch *amqp.Channel) error {
 }
 func process(ctx context.Context, p *pgxpool.Pool, o order) error {
 	for {
-		var pause, reduced, done bool
-		if e := p.QueryRow(ctx, `select coalesce(pause_until>now(),false),coalesce(reduced_until>now(),false),outcome is not null from experiments join outbox using(id) where id=$1 and token=$2`, o.ID, o.Key).Scan(&pause, &reduced, &done); e != nil {
+		var pause, done bool
+		if e := p.QueryRow(ctx, `select coalesce(pause_until>now(),false),outcome is not null from experiments join outbox using(id) where id=$1 and token=$2`, o.ID, o.Key).Scan(&pause, &done); e != nil {
+			// A redelivery can arrive after a completed batch was pruned.
+			if errors.Is(e, pgx.ErrNoRows) {
+				return nil
+			}
 			return e
 		}
 		if done {
 			return nil
 		}
 		if !pause {
-			if reduced {
-				if err := wait(ctx, 200*time.Millisecond); err != nil {
-					return err
-				}
-			}
 			break
 		}
 		if err := wait(ctx, 100*time.Millisecond); err != nil {
@@ -93,7 +92,7 @@ func process(ctx context.Context, p *pgxpool.Pool, o order) error {
 	_, err = p.Exec(ctx, "update outbox set outcome=$3,finished=now(),worker_ms=$4,queries=$5 where id=$1 and token=$2 and outcome is null", o.ID, o.Key, out.Status, ms(start), out.Queries)
 	return err
 }
-func consume(ctx context.Context, p *pgxpool.Pool, ch *amqp.Channel) error {
+func (pool *consumerPool) consume(ctx context.Context, p *pgxpool.Pool, ch *amqp.Channel) error {
 	if e := ch.Qos(1, 0, false); e != nil {
 		return e
 	}
@@ -101,6 +100,8 @@ func consume(ctx context.Context, p *pgxpool.Pool, ch *amqp.Channel) error {
 	if err != nil {
 		return err
 	}
+	pool.connected.Add(1)
+	defer pool.connected.Add(-1)
 	for m := range msgs {
 		var o order
 		if e := json.Unmarshal(m.Body, &o); e != nil {
@@ -120,7 +121,7 @@ func consume(ctx context.Context, p *pgxpool.Pool, ch *amqp.Channel) error {
 	}
 	return errors.New("consumer closed")
 }
-func broker(ctx context.Context, url string, p *pgxpool.Pool, producer bool) {
+func broker(ctx context.Context, url string, p *pgxpool.Pool, handle func(context.Context, *pgxpool.Pool, *amqp.Channel) error) {
 	for ctx.Err() == nil {
 		err := func() error {
 			conn, e := amqp.Dial(url)
@@ -136,10 +137,7 @@ func broker(ctx context.Context, url string, p *pgxpool.Pool, producer bool) {
 			if _, e = ch.QueueDeclare(queueName, true, false, false, false, nil); e != nil {
 				return e
 			}
-			if producer {
-				return publish(ctx, p, ch)
-			}
-			return consume(ctx, p, ch)
+			return handle(ctx, p, ch)
 		}()
 		if ctx.Err() == nil {
 			slog.Warn("broker reconnect", "error", err)

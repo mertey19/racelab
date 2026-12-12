@@ -318,7 +318,17 @@ export function Inspector({
                 : name === "Redis"
                   ? { Hits: f.Hits, Lookups: f.Lookups }
                   : name === "RabbitMQ" || name === "Workers"
-                    ? { Pending: f.Pending, Processed: f.Processed }
+                    ? {
+                        Pending: f.Pending,
+                        Processed: f.Processed,
+                        ...(name === "Workers" && f.Workers
+                          ? {
+                              Consumers: f.Workers.Connected,
+                              Target: f.Workers.Target,
+                              Limit: f.Workers.Limit,
+                            }
+                          : {}),
+                      }
                     : { Requests: f.Completed, Errors: f.Errors }),
             }}
           />

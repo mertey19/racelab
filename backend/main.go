@@ -86,10 +86,13 @@ func serve() error {
 	defer stop()
 	mq := os.Getenv("AMQP_URL")
 	if (role == "worker" || role == "local") && mq != "" {
-		wg.Go(func() { broker(ctx, mq, p, true) })
-		for range 3 {
-			wg.Go(func() { broker(ctx, mq, p, false) })
+		cap, err := workerLimit(os.Getenv("RACELAB_MAX_CONSUMERS"))
+		if err != nil {
+			return err
 		}
+		pool := &consumerPool{limit: cap}
+		wg.Go(func() { broker(ctx, mq, p, publish) })
+		wg.Go(func() { pool.run(ctx, mq, p) })
 	}
 	if role == "worker" {
 		if mq == "" {

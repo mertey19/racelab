@@ -28,6 +28,7 @@ type gateway struct {
 	urls        []string
 	loopback    string
 	probes      [3]probe
+	workers     *WorkerStats
 	active      *run
 	busy, queue bool
 	keep        int
@@ -70,9 +71,26 @@ func (g *gateway) check() {
 			})
 		}
 		wg.Wait()
+		if g.queue {
+			ctx, cancel := context.WithTimeout(g.ctx, 500*time.Millisecond)
+			workers, err := workerSnapshot(ctx, g.db)
+			cancel()
+			if err != nil && g.ctx.Err() == nil {
+				report(err)
+			}
+			g.Lock()
+			g.workers = workers
+			g.Unlock()
+		}
 		if x := g.current(); x != nil {
+			g.RLock()
+			workers := g.workers
+			g.RUnlock()
 			x.Lock()
-			live := !x.closed
+			live := x.State == "running" || x.State == "draining"
+			if live {
+				x.Workers = workers
+			}
 			x.Unlock()
 			if live {
 				x.health(g.health())
@@ -88,6 +106,9 @@ func (g *gateway) snapshot() Frame {
 		return x.frame()
 	}
 	x := newRun("", defaults(), g.version)
+	g.RLock()
+	x.Workers = g.workers
+	g.RUnlock()
 	x.State = "idle"
 	x.Remaining = 0
 	x.health(g.health())
@@ -116,6 +137,7 @@ func (g *gateway) launch(ids []string, configs []Config) error {
 	ctx, cancel := context.WithCancel(g.ctx)
 	first := newRun(ids[0], configs[0], g.version)
 	first.cancel = cancel
+	first.Workers = g.workers
 	// The external driver may send its full first wave before the controller goroutine runs.
 	var ready [3]bool
 	for i, h := range g.probes {
@@ -138,6 +160,7 @@ func (g *gateway) launch(ids []string, configs []Config) error {
 				x.cancel = cancel
 				x.health(g.health())
 				g.Lock()
+				x.Workers = g.workers
 				g.active = x
 				g.Unlock()
 			}
@@ -420,6 +443,9 @@ func (g *gateway) routes() http.Handler {
 		f := g.snapshot()
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		fmt.Fprintf(w, "racelab_requests %d\nracelab_rps %f\nracelab_p95_ms %f\nracelab_errors %d\nracelab_queue_pending %d\nracelab_confirmed %d\nracelab_oversold %d\n", f.Completed, f.Current, f.P95, f.Errors, f.Pending, f.Confirmed, f.Oversold)
+		if f.Workers != nil {
+			fmt.Fprintf(w, "racelab_consumers_connected %d\nracelab_consumers_target %d\n", f.Workers.Connected, f.Workers.Target)
+		}
 	})
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/health", func(w http.ResponseWriter, r *http.Request) {

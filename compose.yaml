@@ -53,7 +53,10 @@ services:
     environment: {<<: *env, ROLE: app-03}
   worker:
     build: ./backend
-    environment: {<<: *env, ROLE: worker}
+    environment:
+      <<: *env
+      ROLE: worker
+      RACELAB_MAX_CONSUMERS: ${RACELAB_MAX_CONSUMERS:-6}
     depends_on:
       db: {condition: service_healthy}
       rabbit: {condition: service_healthy}

@@ -84,12 +84,15 @@ export function Inspector({
       ],
     ],
     Workers: [
-      "Queue consumer",
+      "Queue consumers",
       "Processed",
       "Processed",
       [
         ["Confirmed", num(f.Confirmed)],
         ["Pending", num(f.Pending)],
+        ["Connected", f.Workers?.Connected ?? "N/A"],
+        ["Target", f.Workers?.Target ?? "N/A"],
+        ["Limit", f.Workers?.Limit ?? "N/A"],
       ],
     ],
   } satisfies Record<

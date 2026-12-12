@@ -48,7 +48,13 @@ function services(f: Frame): Device[] {
     {
       name: "Workers",
       kind: "Workers",
-      caption: f.Fault === "pause" ? "Paused" : "",
+      caption:
+        f.Fault === "pause"
+          ? "Paused"
+          : f.Workers
+            ? num(f.Workers.Connected) +
+              (f.Workers.Connected === 1 ? " consumer" : " consumers")
+            : "",
       down: f.Fault === "pause",
     },
   ];
