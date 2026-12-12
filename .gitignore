@@ -1,0 +1,25 @@
+.tools/
+node_modules/
+.next/
+*.exe
+*.log
+test-results/
+.env
+
+*.tsbuildinfo
+next-env.d.ts
+playwright-report/
+
+docs/demo/racelab.webm
+docs/demo/racelab.mp4
+
+RaceLab-source.zip
+
+# Local handoff notes and duplicate download bundles
+/TESLIM.md
+/PROGRESS.md
+/docs/design/concepts/prompts.md
+/docs/design/concepts/RaceLab-Designs.zip
+/docs/design/replay/RaceLab-Replay.zip
+/linkedin/
+
