@@ -1,0 +1,144 @@
+{
+  "uid": "race",
+  "title": "RaceLab · current experiment",
+  "schemaVersion": 39,
+  "refresh": "5s",
+  "time": {
+    "from": "now-5m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Requests / second",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab"
+      },
+      "targets": [
+        {
+          "expr": "racelab_rps",
+          "refId": "A",
+          "legendFormat": "rps"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "h": 8,
+        "w": 12
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "P95 · ms",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab"
+      },
+      "targets": [
+        {
+          "expr": "racelab_p95_ms",
+          "refId": "A",
+          "legendFormat": "p95_ms"
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "h": 8,
+        "w": 12
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Outstanding orders",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab"
+      },
+      "targets": [
+        {
+          "expr": "racelab_queue_pending",
+          "refId": "A",
+          "legendFormat": "queue_pending"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "h": 8,
+        "w": 12
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "HTTP errors",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab"
+      },
+      "targets": [
+        {
+          "expr": "racelab_errors",
+          "refId": "A",
+          "legendFormat": "errors"
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "h": 8,
+        "w": 12
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Oversold seats",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab"
+      },
+      "targets": [
+        {
+          "expr": "racelab_oversold",
+          "refId": "A",
+          "legendFormat": "oversold"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "h": 8,
+        "w": 12
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Committed sales",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab"
+      },
+      "targets": [
+        {
+          "expr": "racelab_confirmed",
+          "refId": "A",
+          "legendFormat": "confirmed"
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "h": 8,
+        "w": 12
+      }
+    }
+  ]
+}
