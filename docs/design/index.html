@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>RaceLab · Arayüz galerisi</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;height:100dvh;min-height:420px;background:#090b0f;color:#f1f5f9;font:14px/1.4 system-ui,sans-serif}
+    header,footer,nav{display:flex;align-items:center;gap:12px;padding:12px clamp(12px,3vw,50px)}
+    header{background:#0e1117;border-bottom:1px solid #252b37}
+    header b{font-size:19px;letter-spacing:-.7px}
+    header span,footer span{color:#9daec5}
+    header span{border-left:1px solid #2d3645;padding-left:13px}
+    header a{margin-left:auto}
+    a{color:#8db7ff;text-decoration:none;font-size:13px}
+    a:hover{text-decoration:underline}
+    button{font:inherit;cursor:pointer;white-space:nowrap;color:#afbdd1;background:transparent;border:1px solid transparent;border-radius:5px;padding:6px 11px}
+    button:hover{background:#171e2a;color:white}
+    button[aria-pressed="true"]{color:#b3cfff;background:#152542;border-color:#2f5288}
+    nav{overflow-x:auto;gap:3px;scrollbar-width:thin;font-size:13px}
+    main{margin:0 clamp(8px,2vw,42px);display:grid;place-items:center;min-height:0}
+    main a,video{min-height:0;height:100%;width:100%}
+    img,video{display:block;object-fit:contain;height:100%;width:100%}
+    [hidden]{display:none}
+    footer{justify-content:center;min-height:64px;font-size:13px}
+    footer button{border-color:#2d3645;color:#d6e5fc;font-size:16px}
+    footer span{max-width:68vw;text-align:center}
+    select {display:none}
+    @media(max-width:740px){
+      header span, nav button{display:none}
+      footer{font-size:12px}
+      nav{padding-block:7px}
+      select{display:block;background:#131720;border:1px solid #2d3645; border-radius:5px;color:white;width:100%;font:inherit;padding:7px 10px}
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <svg width="28" height="26" viewBox="0 0 34 30" aria-hidden="true">
+      <path fill="#518dff" d="M1 27 12 4h15c7 0 8 6 4 11l-7 5 4 7h-9l-5-9 9-5c2-1 2-3 0-3h-6L9 27Z"/>
+      <path fill="#b6d6ff" d="M0 4h9L6 10H0zm0 9h5l-3 6H0z"/>
+    </svg>
+    <b>RaceLab</b><span>Arayüz galerisi</span>
+    <a href="http://127.0.0.1:8080/" target="_blank" rel="noopener">Yerel uygulamayı aç ↗</a>
+  </header>
+  <nav aria-label="Görünümler"><select aria-label="Görünüm seç"></select></nav>
+  <main>
+    <a href="workspace.png" target="_blank" rel="noopener" title="Tam boyutta aç"><img src="workspace.png" alt="RaceLab sistem topolojisi"></a>
+    <video src="racelab.mp4" controls playsinline hidden preload="metadata" aria-label="Yerel deneyin sessiz ekran kaydı"></video>
+  </main>
+  <footer>
+    <button aria-label="Önceki görünüm">←</button>
+    <span aria-live="polite"></span>
+    <button aria-label="Sonraki görünüm">→</button>
+  </footer>
+  <script>
+    const shots = [
+      ["workspace","Ana ekran","İsteklerin üç sunucuya dağılımı ve seçilen app-02 sunucusunun yanıt süreleri."],
+      ["video","▶ Ekran kaydı","app-02 devre dışı kalınca yük diğer iki sunucuya dağılıyor. Sekiz saniye sonra sunucu yeniden trafik alıyor."],
+      ["topology","Sunum","Sunum modunda 3D harita genişliyor. Hareketli noktalar gerçek trafikten alınan örnekleri gösteriyor."],
+      ["failover","Arıza","Kontrollü kesinti sırasında app-02 kırmızı görünüyor. İstekler app-01 ve app-03 üzerinden geçiyor."],
+      ["recovery","Toparlanma","app-02 yeniden istek almaya başladı. Üç sunucu da çalışıyor."],
+      ["experiments","Deney ayarları","Mimariyi, trafik düzenini ve çalışma sınırlarını aynı ekranda ayarlayabilirsin."],
+      ["mobile","Mobil","Dar ekranda akış yukarıdan aşağıya ilerliyor. Telefon görünümü 390 × 844 piksel."],
+      ["mobile-inspector","Mobil detay","Seçilen sunucunun istekleri, gecikme değerleri ve iş yükündeki payı."],
+      ["light","Açık tema","Açık renkli haritada seçili sunucunun etiketi koyu mavi."],
+      ["compact","Dizüstü","1280 × 720 pikselde harita, olaylar ve sunucu bilgileri birlikte görünüyor."],
+      ["finished","Sonuç","Deney bittiğinde son ölçümler ve işlem geçmişi inceleme için ekranda kalıyor."]
+    ];
+    const nav=document.querySelector("nav"), link=document.querySelector("main a"), img=document.querySelector("img"), video=document.querySelector("video");
+    const select=document.querySelector("select");
+    select.onchange=()=>show(select.selectedIndex);
+    let selected=0;
+    const items=shots.map(([,name],i)=>{
+      select.add(new Option(name));
+      const button=document.createElement("button");
+      button.textContent=name;
+      button.onclick=()=>show(i);
+      nav.append(button);
+      return button;
+    });
+    function show(i){
+      selected=(i+shots.length)%shots.length;
+      const [key,,description]=shots[selected], movie=key==="video";
+      select.selectedIndex=selected;
+      items.forEach((b,j)=>b.setAttribute("aria-pressed",String(j===selected)));
+      items[selected].scrollIntoView({inline:"nearest",block:"nearest"});
+      link.hidden=movie;
+      video.hidden=!movie;
+      if(movie)video.play().catch(()=>{});
+      else {video.pause(); img.src=link.href=key+".png"; img.alt=description}
+      document.querySelector("footer span").textContent=description;
+    }
+    const [prev,next]=document.querySelectorAll("footer button");
+    prev.onclick=()=>show(selected-1);
+    next.onclick=()=>show(selected+1);
+    document.addEventListener("keydown",event=>{
+      if(event.target===video || event.target===select)return;
+      if(event.key==="ArrowLeft")prev.click();
+      if(event.key==="ArrowRight")next.click();
+    });
+    show(0);
+  </script>
+</body>
+</html>
