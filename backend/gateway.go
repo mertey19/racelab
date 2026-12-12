@@ -28,6 +28,7 @@ type gateway struct {
 	urls        []string
 	loopback    string
 	probes      [3]probe
+	monitor     *processMonitor
 	workers     *WorkerStats
 	active      *run
 	busy, queue bool
@@ -56,17 +57,22 @@ func (g *gateway) check() {
 			wg.Go(func() {
 				ctx, cancel := context.WithTimeout(g.ctx, 700*time.Millisecond)
 				defer cancel()
-				req, e := http.NewRequestWithContext(ctx, "GET", u+"/health", nil)
+				req, e := http.NewRequestWithContext(ctx, "GET", u+"/health?resources=1", nil)
+				var usage *Usage
 				ok := false
 				if e == nil {
 					resp, err := g.client.Do(req)
 					if err == nil {
-						resp.Body.Close()
 						ok = resp.StatusCode == 200
+						if ok && json.NewDecoder(resp.Body).Decode(&usage) != nil {
+							usage = nil
+						}
+						resp.Body.Close()
 					}
 				}
 				g.Lock()
 				g.probes[i].update(ok)
+				g.probes[i].usage = usage
 				g.Unlock()
 			})
 		}
@@ -83,14 +89,9 @@ func (g *gateway) check() {
 			g.Unlock()
 		}
 		if x := g.current(); x != nil {
-			g.RLock()
-			workers := g.workers
-			g.RUnlock()
+			g.sampleServices(x)
 			x.Lock()
 			live := x.State == "running" || x.State == "draining"
-			if live {
-				x.Workers = workers
-			}
 			x.Unlock()
 			if live {
 				x.health(g.health())
@@ -106,9 +107,7 @@ func (g *gateway) snapshot() Frame {
 		return x.frame()
 	}
 	x := newRun("", defaults(), g.version)
-	g.RLock()
-	x.Workers = g.workers
-	g.RUnlock()
+	g.sampleServices(x)
 	x.State = "idle"
 	x.Remaining = 0
 	x.health(g.health())
@@ -137,7 +136,7 @@ func (g *gateway) launch(ids []string, configs []Config) error {
 	ctx, cancel := context.WithCancel(g.ctx)
 	first := newRun(ids[0], configs[0], g.version)
 	first.cancel = cancel
-	first.Workers = g.workers
+	g.sampleLocked(first)
 	// The external driver may send its full first wave before the controller goroutine runs.
 	var ready [3]bool
 	for i, h := range g.probes {
@@ -160,7 +159,7 @@ func (g *gateway) launch(ids []string, configs []Config) error {
 				x.cancel = cancel
 				x.health(g.health())
 				g.Lock()
-				x.Workers = g.workers
+				g.sampleLocked(x)
 				g.active = x
 				g.Unlock()
 			}
@@ -443,9 +442,7 @@ func (g *gateway) routes() http.Handler {
 		f := g.snapshot()
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		fmt.Fprintf(w, "racelab_requests %d\nracelab_rps %f\nracelab_p95_ms %f\nracelab_errors %d\nracelab_queue_pending %d\nracelab_confirmed %d\nracelab_oversold %d\n", f.Completed, f.Current, f.P95, f.Errors, f.Pending, f.Confirmed, f.Oversold)
-		if f.Workers != nil {
-			fmt.Fprintf(w, "racelab_consumers_connected %d\nracelab_consumers_target %d\n", f.Workers.Connected, f.Workers.Target)
-		}
+		g.liveResources(w)
 	})
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/health", func(w http.ResponseWriter, r *http.Request) {

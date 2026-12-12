@@ -28,6 +28,7 @@ type Event struct {
 	Outcome
 }
 type Frame struct {
+	Gateway                 *Usage       `json:",omitempty"`
 	Workers                 *WorkerStats `json:",omitempty"`
 	RecoveryMS              *float64
 	FaultTarget             int

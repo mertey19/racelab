@@ -4,6 +4,8 @@ import {
   stats,
   pct,
   running,
+  usageText,
+  resourceSample,
   presets,
   type Config,
   type Frame,
@@ -25,6 +27,17 @@ describe("workloads", () => {
   });
   it("reports dispersion across every sample", () => {
     expect(stats([3, 5, 7, 9])).toEqual({ mean: 6, sd: Math.sqrt(5) });
+  });
+  it("keeps shared process readings distinct from absent data", () => {
+    const f = {
+      Gateway: { CPUPercent: 0, RSSBytes: 1572864, Shared: true },
+      Nodes: [],
+    } as unknown as Frame;
+    expect(usageText(resourceSample(f, "Gateway"))).toBe(
+      "0% / 1.5 MiB (shared)",
+    );
+    expect(usageText(resourceSample(f, "Workers"))).toBe("N/A");
+    expect(usageText(resourceSample(f, "app-01"))).toBe("N/A");
   });
   it("distinguishes empty and zero metrics", () => {
     expect(pct(0, 0)).toBe("N/A");

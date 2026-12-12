@@ -28,6 +28,8 @@ import { CanvasRenderer } from "echarts/renderers";
 import {
   fields,
   exportReport,
+  usageText,
+  resourceSample,
   num,
   pct,
   running,
@@ -335,7 +337,7 @@ export function Inspector({
         )}
         <KV
           data={{
-            "CPU / RAM": "N/A",
+            "CPU / RSS": usageText(resourceSample(f, name)),
             Dependencies: deps[name] ?? "PostgreSQL · Redis",
           }}
         />
@@ -683,12 +685,29 @@ export function Report({ rows }: { rows: Frame[] }) {
               </td>
             ))}
           </tr>
-          <tr>
-            <td>CPU / memory usage</td>
-            {groups.map((g) => (
-              <td key={g[0].ID}>N/A</td>
-            ))}
-          </tr>
+          {[
+            "Gateway",
+            ...Array.from(
+              new Set(rows.flatMap((r) => r.Nodes.map((n) => n.Name))),
+            ),
+            "Workers",
+          ].map((name) => {
+            const samples = rows.map((r) => resourceSample(r, name));
+            if (name !== "Gateway" && !samples.some((u) => u && !u.Shared))
+              return null;
+            return (
+              <tr key={name}>
+                <td>{name} · CPU / RSS</td>
+                {groups.map((g) => (
+                  <td key={g[0].ID}>
+                    {g
+                      .map((r) => usageText(resourceSample(r, name)))
+                      .join(" · ")}
+                  </td>
+                ))}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
       {rows.map((r) => (

@@ -13,6 +13,7 @@ import (
 )
 
 type WorkerStats struct {
+	Usage                    *Usage `json:",omitempty"`
 	Connected, Target, Limit int
 }
 
@@ -33,6 +34,7 @@ func workerLimit(raw string) (int, error) {
 }
 
 type consumerPool struct {
+	monitor     *processMonitor
 	connected   atomic.Int32
 	limit       int
 	target      int
@@ -93,9 +95,9 @@ func (w *consumerPool) run(ctx context.Context, url string, db *pgxpool.Pool) {
 				slots[len(slots)-1]()
 				slots = slots[:len(slots)-1]
 			}
-			_, err = db.Exec(ctx, `insert into worker_status(id,connected,target,max_consumers)
-                values($1,$2,$3,$4) on conflict(id) do update set connected=excluded.connected,
-                target=excluded.target, max_consumers=excluded.max_consumers,sampled=now()`, id, w.connected.Load(), n, w.limit)
+			_, err = db.Exec(ctx, `insert into worker_status(id,connected,target,max_consumers,resources)
+                values($1,$2,$3,$4,$5) on conflict(id) do update set connected=excluded.connected,
+                target=excluded.target, max_consumers=excluded.max_consumers,sampled=now(),resources=excluded.resources`, id, w.connected.Load(), n, w.limit, w.monitor.latest.Load())
 		}
 		if err != nil && ctx.Err() == nil {
 			report(err)
@@ -112,8 +114,12 @@ func (w *consumerPool) run(ctx context.Context, url string, db *pgxpool.Pool) {
 func workerSnapshot(ctx context.Context, db *pgxpool.Pool) (*WorkerStats, error) {
 	var stats WorkerStats
 	var count int
-	err := db.QueryRow(ctx, `select count(*),coalesce(sum(connected),0),coalesce(sum(target),0),coalesce(sum(max_consumers),0)
-        from worker_status where sampled>now()-interval '3 seconds'`).Scan(&count, &stats.Connected, &stats.Target, &stats.Limit)
+	err := db.QueryRow(ctx, `select count(*),coalesce(sum(connected),0),coalesce(sum(target),0),coalesce(sum(max_consumers),0),
+        case when count(resources)=count(*) then jsonb_build_object(
+          'CPUPercent',sum((resources->>'CPUPercent')::float8),
+          'RSSBytes',sum((resources->>'RSSBytes')::bigint),
+          'Shared',bool_or((resources->>'Shared')::boolean)) end
+        from worker_status where sampled>now()-interval '3 seconds'`).Scan(&count, &stats.Connected, &stats.Target, &stats.Limit, &stats.Usage)
 	if err != nil || count == 0 {
 		return nil, err
 	}

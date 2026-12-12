@@ -33,7 +33,9 @@ export type Config = {
   Demo: boolean;
 };
 export type Dist = { Mean: number; P50: number; P95: number; P99: number };
+export type Usage = { CPUPercent: number; RSSBytes: number; Shared: boolean };
 export type NodeInfo = Dist & {
+  Usage?: Usage;
   Name: string;
   Active: number;
   Total: number;
@@ -69,7 +71,8 @@ export type Entry = {
   Conflicts: number;
 };
 export type Frame = Dist & {
-  Workers?: { Connected: number; Target: number; Limit: number };
+  Gateway?: Usage;
+  Workers?: { Connected: number; Target: number; Limit: number; Usage?: Usage };
   WorkerQueries: number;
   FaultTarget: number;
   RecoveryMS?: number;
@@ -122,6 +125,21 @@ export type Health = {
 export const running = (f: Frame) => ["running", "draining"].includes(f.State);
 export const num = (n: number, d = 0) =>
   n.toLocaleString("en-US", { maximumFractionDigits: d });
+export function resourceSample(f: Frame, name: string) {
+  if (name === "Gateway") return f.Gateway;
+  if (name === "Workers") return f.Workers?.Usage;
+  return f.Nodes.find((n) => n.Name === name)?.Usage;
+}
+export function usageText(u?: Usage) {
+  if (!u) return "N/A";
+  return (
+    num(u.CPUPercent, 1) +
+    "% / " +
+    num(u.RSSBytes / (1024 * 1024), 1) +
+    " MiB" +
+    (u.Shared ? " (shared)" : "")
+  );
+}
 export const pct = (a: number, b: number) =>
   b ? num((100 * a) / b, 1) + "%" : "N/A";
 export async function api<T>(path: string, data?: unknown): Promise<T> {

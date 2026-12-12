@@ -27,6 +27,7 @@ func summarize(samples []float64) Distribution {
 }
 
 type Node struct {
+	Usage                                  *Usage `json:",omitempty"`
 	Name                                   string
 	Active, Total, Success, Failed, Weight int
 	Healthy                                bool
@@ -55,6 +56,7 @@ func (n *Node) finish(latency float64, failed bool) {
 }
 
 type probe struct {
+	usage   *Usage
 	up      bool
 	pass    int
 	checked time.Time

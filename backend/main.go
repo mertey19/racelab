@@ -84,13 +84,15 @@ func serve() error {
 	}
 	defer wg.Wait()
 	defer stop()
+	monitor := &processMonitor{}
+	wg.Go(func() { monitor.run(ctx, role == "local") })
 	mq := os.Getenv("AMQP_URL")
 	if (role == "worker" || role == "local") && mq != "" {
-		cap, err := workerLimit(os.Getenv("RACELAB_MAX_CONSUMERS"))
+		maxWorkers, err := workerLimit(os.Getenv("RACELAB_MAX_CONSUMERS"))
 		if err != nil {
 			return err
 		}
-		pool := &consumerPool{limit: cap}
+		pool := &consumerPool{limit: maxWorkers, monitor: monitor}
 		wg.Go(func() { broker(ctx, mq, p, publish) })
 		wg.Go(func() { pool.run(ctx, mq, p) })
 	}
@@ -121,6 +123,10 @@ func serve() error {
 				fail(w, 503, err)
 				return
 			}
+			if r.URL.Query().Get("resources") == "1" {
+				respond(w, 200, monitor.latest.Load())
+				return
+			}
 			respond(w, 200, name)
 		})
 		mux.HandleFunc("POST /handle", a.serve)
@@ -144,6 +150,7 @@ func serve() error {
 			}
 		}
 		g = &gateway{ctx: ctx, db: p, cache: cache, queue: mq != "", version: version, urls: urls, client: &http.Client{Transport: &http.Transport{MaxIdleConns: 512, MaxIdleConnsPerHost: 256, MaxConnsPerHost: 256}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		g.monitor = monitor
 		g.keep = keep
 		g.prune()
 		wg.Go(g.check)

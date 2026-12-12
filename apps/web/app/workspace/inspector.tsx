@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronRight, SlidersHorizontal, X } from "lucide-react";
-import { num, policies, pct } from "../model";
+import { num, policies, pct, resourceSample } from "../model";
 import { type Data, fixed, time } from "./series";
 import { Values } from "./summary";
 import { Mini } from "./track";
@@ -25,6 +25,7 @@ export function Inspector({
   const f = frames[cursor],
     idx = f.Nodes.findIndex((n) => n.Name === selected),
     node = f.Nodes[idx];
+  const usage = resourceSample(f, selected);
   const services = {
     Clients: [
       "Load generator",
@@ -172,6 +173,29 @@ export function Inspector({
               ["Mean", fixed(node.Mean) + " ms"],
               ["P95", fixed(node.P95) + " ms"],
               ["P99", fixed(node.P99) + " ms"],
+            ]}
+          />
+        </section>
+      )}
+      {(node || selected === "Gateway" || selected === "Workers") && (
+        <section className="block resources">
+          <h3>
+            {usage?.Shared
+              ? "Shared process"
+              : selected === "Workers"
+                ? "Worker resources"
+                : "Process resources"}
+          </h3>
+          <Values
+            rows={[
+              [
+                "CPU · 100% per core",
+                usage ? num(usage.CPUPercent, 1) + "%" : "N/A",
+              ],
+              [
+                "Resident memory",
+                usage ? num(usage.RSSBytes / 1048576, 1) + " MiB" : "N/A",
+              ],
             ]}
           />
         </section>
