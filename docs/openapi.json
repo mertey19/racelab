@@ -1,0 +1,1424 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "RaceLab",
+    "version": "1.0.0",
+    "description": "Loopback laboratory. GET /health for complete config defaults. WebSocket paths /ws/v1/metrics and /ws/v1/events emit Frame and Event[] every 500 ms."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8080/api/v1"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Application readiness and limits",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "Apps": {
+                      "type": "array",
+                      "items": {
+                        "type": "boolean"
+                      }
+                    },
+                    "Defaults": {
+                      "$ref": "#/components/schemas/Config"
+                    },
+                    "Redis": {
+                      "type": "boolean"
+                    },
+                    "Queue": {
+                      "type": "boolean"
+                    },
+                    "Limit": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "summary": "Live experiment metrics",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Frame"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/topology": {
+      "get": {
+        "summary": "Live experiment topology",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Frame"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/services": {
+      "get": {
+        "summary": "Application nodes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Node"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/experiments": {
+      "get": {
+        "summary": "Newest experiments (50 per page)",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Run"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create fresh stock and a ready experiment",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ID": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Config"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/benchmarks": {
+      "get": {
+        "summary": "Newest benchmarks (50 per page)",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Run"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Run one or two complete configurations sequentially using /health Defaults",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "Group": {
+                      "type": "string"
+                    },
+                    "IDs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Config"
+                },
+                "minItems": 1,
+                "maxItems": 2
+              }
+            }
+          }
+        }
+      }
+    },
+    "/comparisons": {
+      "get": {
+        "summary": "Newest comparisons (50 per page)",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Run"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/experiments/{id}": {
+      "get": {
+        "summary": "Inspect experiment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Frame"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/experiments/{id}/results": {
+      "get": {
+        "summary": "Inspect results",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Frame"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/experiments/{id}/events": {
+      "get": {
+        "summary": "Inspect events",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Event"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/experiments/{id}/replay": {
+      "get": {
+        "summary": "Inspect replay",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Frame"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/experiments/{id}/start": {
+      "post": {
+        "summary": "start workload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ID": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/experiments/{id}/stop": {
+      "post": {
+        "summary": "stop workload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ID": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/experiments/{id}/reset": {
+      "post": {
+        "summary": "Clone with a new ID",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ID": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/reservations": {
+      "post": {
+        "summary": "Apply a request to the active run",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Event"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted by SQL outbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Event"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ID": {
+                    "type": "string"
+                  },
+                  "Key": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "Read": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "ID",
+                  "Key"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Committed sales",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "token": {
+                        "type": "string"
+                      },
+                      "booked": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workers": {
+      "get": {
+        "summary": "Outbox results",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "token": {
+                        "type": "string"
+                      },
+                      "finished": {
+                        "type": "string"
+                      },
+                      "worker_ms": {
+                        "type": "number"
+                      },
+                      "traceparent": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chaos/inject": {
+      "post": {
+        "summary": "Apply a temporary simulated fault",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Frame"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Config"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chaos/recover": {
+      "post": {
+        "summary": "Remove current injection",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Frame"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/traces": {
+      "get": {
+        "summary": "Bounded recent trace sample",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Event"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Config": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string"
+          },
+          "Group": {
+            "type": "string"
+          },
+          "Variant": {
+            "type": "string"
+          },
+          "Target": {
+            "type": "integer"
+          },
+          "Seed": {
+            "type": "integer"
+          },
+          "Delay": {
+            "type": "integer"
+          },
+          "FaultAt": {
+            "type": "integer"
+          },
+          "FaultFor": {
+            "type": "integer"
+          },
+          "Probability": {
+            "type": "integer"
+          },
+          "Warmup": {
+            "type": "integer"
+          },
+          "RampUp": {
+            "type": "integer"
+          },
+          "RampDown": {
+            "type": "integer"
+          },
+          "Timeout": {
+            "type": "integer"
+          },
+          "Reads": {
+            "type": "integer"
+          },
+          "Rate": {
+            "type": "integer"
+          },
+          "Seconds": {
+            "type": "integer"
+          },
+          "Instances": {
+            "type": "integer"
+          },
+          "Repeat": {
+            "type": "integer"
+          },
+          "Cache": {
+            "type": "boolean"
+          },
+          "Duplicate": {
+            "type": "boolean"
+          },
+          "Barrier": {
+            "type": "boolean"
+          },
+          "Demo": {
+            "type": "boolean"
+          },
+          "External": {
+            "type": "boolean"
+          },
+          "Total": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "Stock": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "Users": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 256
+          },
+          "Weights": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "Method": {
+            "type": "string",
+            "enum": [
+              "naive",
+              "atomic",
+              "pessimistic",
+              "optimistic",
+              "queue"
+            ]
+          },
+          "Policy": {
+            "type": "string",
+            "enum": [
+              "round",
+              "random",
+              "least",
+              "weighted",
+              "hash"
+            ]
+          },
+          "Pattern": {
+            "type": "string",
+            "enum": [
+              "constant",
+              "ramp",
+              "spike",
+              "burst",
+              "steps",
+              "sine"
+            ]
+          },
+          "Fault": {
+            "type": "string",
+            "enum": [
+              "",
+              "offline",
+              "latency",
+              "database",
+              "redis",
+              "pause",
+              "capacity",
+              "network",
+              "failure",
+              "downstream"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "Run": {
+        "type": "object",
+        "properties": {
+          "ID": {
+            "type": "string"
+          },
+          "State": {
+            "type": "string"
+          },
+          "Created": {
+            "type": "string"
+          },
+          "Config": {
+            "$ref": "#/components/schemas/Config"
+          },
+          "Result": {
+            "$ref": "#/components/schemas/Frame"
+          }
+        }
+      },
+      "Node": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string"
+          },
+          "Healthy": {
+            "type": "boolean"
+          },
+          "Weight": {
+            "type": "integer"
+          },
+          "Success": {
+            "type": "integer"
+          },
+          "Failed": {
+            "type": "integer"
+          },
+          "Total": {
+            "type": "integer"
+          },
+          "Active": {
+            "type": "integer"
+          },
+          "Mean": {
+            "type": "number"
+          },
+          "P50": {
+            "type": "number"
+          },
+          "P95": {
+            "type": "number"
+          },
+          "P99": {
+            "type": "number"
+          }
+        }
+      },
+      "Event": {
+        "type": "object",
+        "properties": {
+          "Kind": {
+            "type": "string"
+          },
+          "At": {
+            "type": "string"
+          },
+          "Key": {
+            "type": "string"
+          },
+          "Message": {
+            "type": "string"
+          },
+          "RequestID": {
+            "type": "string"
+          },
+          "TraceID": {
+            "type": "string"
+          },
+          "Node": {
+            "type": "string"
+          },
+          "Method": {
+            "type": "string"
+          },
+          "Status": {
+            "type": "string"
+          },
+          "Code": {
+            "type": "integer"
+          },
+          "Retries": {
+            "type": "integer"
+          },
+          "Conflicts": {
+            "type": "integer"
+          },
+          "Queries": {
+            "type": "integer"
+          },
+          "Duration": {
+            "type": "number"
+          },
+          "App": {
+            "type": "number"
+          },
+          "Cache": {
+            "type": "number"
+          },
+          "DB": {
+            "type": "number"
+          },
+          "WorkerMS": {
+            "type": "number"
+          },
+          "SQL": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Frame": {
+        "type": "object",
+        "properties": {
+          "ID": {
+            "type": "string"
+          },
+          "State": {
+            "type": "string"
+          },
+          "Started": {
+            "type": "string"
+          },
+          "Fault": {
+            "type": "string"
+          },
+          "Error": {
+            "type": "string"
+          },
+          "Config": {
+            "$ref": "#/components/schemas/Config"
+          },
+          "Events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            }
+          },
+          "Nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Node"
+            }
+          },
+          "Meta": {
+            "type": "object"
+          },
+          "Remaining": {
+            "type": "integer"
+          },
+          "Confirmed": {
+            "type": "integer"
+          },
+          "Duplicates": {
+            "type": "integer"
+          },
+          "Oversold": {
+            "type": "integer"
+          },
+          "Rejected": {
+            "type": "integer"
+          },
+          "Completed": {
+            "type": "integer"
+          },
+          "Errors": {
+            "type": "integer"
+          },
+          "Repeated": {
+            "type": "integer"
+          },
+          "Pending": {
+            "type": "integer"
+          },
+          "Accepted": {
+            "type": "integer"
+          },
+          "Processed": {
+            "type": "integer"
+          },
+          "Queries": {
+            "type": "integer"
+          },
+          "WorkerQueries": {
+            "type": "integer"
+          },
+          "Conflicts": {
+            "type": "integer"
+          },
+          "Retries": {
+            "type": "integer"
+          },
+          "Hits": {
+            "type": "integer"
+          },
+          "Lookups": {
+            "type": "integer"
+          },
+          "Seq": {
+            "type": "integer"
+          },
+          "Elapsed": {
+            "type": "number"
+          },
+          "Current": {
+            "type": "number"
+          },
+          "RPS": {
+            "type": "number"
+          },
+          "Mean": {
+            "type": "number"
+          },
+          "P50": {
+            "type": "number"
+          },
+          "P95": {
+            "type": "number"
+          },
+          "P99": {
+            "type": "number"
+          },
+          "Recovery": {
+            "type": "number"
+          },
+          "QueueMS": {
+            "type": "number"
+          }
+        }
+      }
+    }
+  }
+}
