@@ -59,6 +59,10 @@ func serve() error {
 		cache = redis.NewClient(&redis.Options{Addr: addr, DialTimeout: 300 * time.Millisecond, ReadTimeout: 300 * time.Millisecond, MaxRetries: -1})
 		defer cache.Close()
 	}
+	keep, err := historyLimit(os.Getenv("RACELAB_HISTORY_LIMIT"))
+	if err != nil {
+		return err
+	}
 	var wg sync.WaitGroup
 	if role == "local" || role == "gateway" {
 		owner, err := claimController(ctx, p)
@@ -137,6 +141,8 @@ func serve() error {
 			}
 		}
 		g = &gateway{ctx: ctx, db: p, cache: cache, queue: mq != "", version: version, urls: urls, client: &http.Client{Transport: &http.Transport{MaxIdleConns: 512, MaxIdleConnsPerHost: 256, MaxConnsPerHost: 256}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		g.keep = keep
+		g.prune()
 		wg.Go(g.check)
 		target, _ := url.Parse(web)
 		proxy := httputil.NewSingleHostReverseProxy(target)

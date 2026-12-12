@@ -30,6 +30,7 @@ type gateway struct {
 	probes      [3]probe
 	active      *run
 	busy, queue bool
+	keep        int
 	version     string
 	wg          sync.WaitGroup
 }
@@ -126,6 +127,7 @@ func (g *gateway) launch(ids []string, configs []Config) error {
 	g.wg.Go(func() {
 		defer cancel()
 		defer func() { g.Lock(); g.busy = false; g.Unlock() }()
+		defer g.prune()
 		for i, id := range ids {
 			if ctx.Err() != nil {
 				return

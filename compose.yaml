@@ -65,7 +65,10 @@ services:
       retries: 30
   gateway:
     build: ./backend
-    environment: {<<: *env, ROLE: gateway}
+    environment:
+      <<: *env
+      ROLE: gateway
+      RACELAB_HISTORY_LIMIT: ${RACELAB_HISTORY_LIMIT:-0}
     ports: ["127.0.0.1:8080:8080"]
     healthcheck:
       test: ["CMD","/lab","probe","api/v1/health"]
