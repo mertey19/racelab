@@ -1,0 +1,48 @@
+{
+  "name": "racelab-web",
+  "private": true,
+  "packageManager": "pnpm@10.28.2",
+  "scripts": {
+    "dev": "next dev --webpack",
+    "build": "next build --webpack",
+    "start": "next start",
+    "lint": "eslint app",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run app"
+  },
+  "dependencies": {
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "three": "0.182.0",
+    "@react-three/fiber": "9.5.0",
+    "@react-three/drei": "10.7.7",
+    "motion": "12.23.26",
+    "zustand": "5.0.9",
+    "@tanstack/react-query": "5.90.12",
+    "echarts": "6.0.0",
+    "lucide-react": "0.562.0",
+    "geist": "1.5.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.4",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "typescript": "5.9.3",
+    "@types/three": "0.182.0",
+    "tailwindcss": "4.1.18",
+    "@tailwindcss/postcss": "4.1.18",
+    "@playwright/test": "1.66.0",
+    "vitest": "4.0.16",
+    "eslint": "9.39.2",
+    "eslint-config-next": "16.5.1",
+    "prettier": "3.7.4"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "sharp",
+      "@tailwindcss/oxide"
+    ]
+  }
+}
