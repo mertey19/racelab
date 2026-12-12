@@ -200,7 +200,11 @@ type Audit struct {
 	QueueMS                                                                 float64
 }
 
-func audit(ctx context.Context, p *pgxpool.Pool, id string) (a Audit, e error) {
+type auditReader interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func audit(ctx context.Context, p auditReader, id string) (a Audit, e error) {
 	e = p.QueryRow(ctx, `select stock,r.n,r.dups,q.pending,q.done,q.rejected,q.total,q.duration,q.commands
  from ticket_inventory
  cross join (select count(*) n,count(*)-count(distinct token) dups from reservations where id=$1) r

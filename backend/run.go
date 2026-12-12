@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel/attribute"
 	"math/rand"
 	"net/http"
@@ -371,20 +372,26 @@ func (g *gateway) record(ctx context.Context, x *run, final bool) error {
 	if len(f.Events) > 12 && !final {
 		f.Events = f.Events[len(f.Events)-12:]
 	}
-	_, err = g.db.Exec(ctx, "insert into snapshots(id,seq,frame) values($1,$2,$3)", x.ID, f.Seq, f)
-	if err != nil {
+	return pgx.BeginFunc(ctx, g.db, func(tx pgx.Tx) error {
+		return saveFrame(ctx, tx, f, final)
+	})
+}
+
+// Keep the final replay frame and report in a single commit.
+func saveFrame(ctx context.Context, tx pgx.Tx, f Frame, final bool) error {
+	if _, err := tx.Exec(ctx, "insert into snapshots(id,seq,frame) values($1,$2,$3)", f.ID, f.Seq, f); err != nil {
 		return err
 	}
 	if f.Seq > 600 {
-		_, err = g.db.Exec(ctx, "delete from snapshots where id=$1 and seq<=$2", x.ID, f.Seq-600)
-		if err != nil {
+		if _, err := tx.Exec(ctx, "delete from snapshots where id=$1 and seq<=$2", f.ID, f.Seq-600); err != nil {
 			return err
 		}
 	}
 	if final {
-		_, err = g.db.Exec(ctx, "update experiments set result=$2,state=$3 where id=$1", f.ID, f, f.State)
+		_, err := tx.Exec(ctx, "update experiments set result=$2,state=$3,pause_until=null,reduced_until=null where id=$1", f.ID, f, f.State)
+		return err
 	}
-	return err
+	return nil
 }
 
 // Resolve only the bounded live sample. Older rows stay in PostgreSQL.

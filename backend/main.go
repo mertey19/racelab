@@ -60,6 +60,24 @@ func serve() error {
 		defer cache.Close()
 	}
 	var wg sync.WaitGroup
+	if role == "local" || role == "gateway" {
+		owner, err := claimController(ctx, p)
+		if err != nil {
+			return err
+		}
+		defer owner.Close(context.Background())
+		if err := recoverRuns(ctx, p); err != nil {
+			return err
+		}
+		wg.Go(func() { guardController(ctx, owner, stop) })
+		wg.Go(func() {
+			for wait(ctx, 5*time.Second) == nil {
+				if err := settleInterrupted(ctx, p); err != nil && ctx.Err() == nil {
+					report(err)
+				}
+			}
+		})
+	}
 	defer wg.Wait()
 	defer stop()
 	mq := os.Getenv("AMQP_URL")
