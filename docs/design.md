@@ -11,6 +11,8 @@ Use an isolated PostgreSQL database, a disposable Redis instance and a dedicated
 | REDIS_ADDR | Cache address including port |
 | OTEL_EXPORTER_OTLP_ENDPOINT | Optional OTLP HTTP endpoint of a local collector or Jaeger |
 | GIT_COMMIT | Optional source revision for result metadata |
+| RACELAB_HISTORY_LIMIT | Optional number of settled batches to keep. Zero or unset disables deletion. |
+| RACELAB_MAX_CONSUMERS | Consumer ceiling per worker process, from 1 to 10. Defaults to 6. |
 | ROLE | local, gateway, app-01, app-02, app-03 or worker |
 | LOCAL_CLUSTER | Set to 1 for independent processes on the same loopback network |
 
@@ -89,9 +91,25 @@ The generator caps total attempts at 100,000. A workload ends on its request bud
 
 The application probes run about once per second with a 700 ms deadline. Health, simulated exclusion and the circuit deadline jointly decide eligibility. The circuit reopens to normal traffic after its cooldown. It has no dedicated half-open sampling state. The policy called least connections measures in-flight requests, which can differ from TCP connection counts under keep-alive. Hash routing uses a stable highest-score choice across healthy nodes. Weights affect only smooth weighted round robin.
 
-Redis faults bypass the cache. Network faults reject a routed request in the gateway. Failure probability is a deterministic hash threshold per request key. No OS settings change. Pause and reduced capacity live on the experiment row with automatic expiry. Worker reduction adds a 200 ms service delay. Recovery is reported in two ways. Recovery is the delay after the target expiry until the fault is removed, clamped at zero for early removal. RecoveryMS measures time from removal to the first successful response that started afterwards on the affected app. It can be unavailable for non-app faults or if the experiment finishes first.
+Redis faults bypass the cache. Network faults reject a routed request in the gateway. Failure probability is a deterministic hash threshold per request key. No OS settings change. Pause and reduced capacity live on the experiment row with automatic expiry. The capacity fault reduces the actual number of consumer subscriptions to one. Recovery is reported in two ways. Recovery is the delay after the target expiry until the fault is removed, clamped at zero for early removal. RecoveryMS measures time from removal to the first successful response that started afterwards on the affected app. It can be unavailable for non-app faults or if the experiment finishes first.
+
+## Storage and recovery
+
+A dedicated PostgreSQL session holds an advisory lock scoped to the lab schema. A second gateway targeting the same schema refuses to start. The gateway probes the session every two seconds and stops if it loses the connection. The lock coordinates one local controller. It does not provide multi-region leadership or fencing.
+
+On startup the gateway locks each abandoned running row, reads the latest frame, clears temporary worker faults and refreshes ticket and queue counts from SQL. Without a checkpoint it uses the experiment creation time and keeps HTTP counters at zero. A single transaction stores the interrupted result and replay frame. The generator never resumes automatically. A background check appends a final audit after pending orders settle. An operator-stopped experiment retains its original stop-time report.
+
+The optional history limit ranks settled groups by creation time. It deletes their child rows and experiment records in one transaction. Ready or active runs, unconfirmed publishes, unsettled deliveries and pending recovery audits protect the entire comparison group. Retention remains disabled by default.
+
+## Worker pool
+
+Every 500 ms the supervisor counts outstanding outbox orders. It targets one subscription per 24 outstanding orders, bounded by the normal floor of three and the configurable ceiling. A ceiling below three lowers the floor too. Higher demand scales the pool immediately. Lower demand must persist for five seconds. The capacity fault overrides the floor until expiry. Each consumer owns its own connection, reconnect loop and prefetch of one.
+
+A heartbeat reports connected subscriptions separately from the desired count. The gateway ignores samples older than three seconds. Each process sees the same shared backlog. The lab normally runs one worker process. Scaling subscriptions cannot remove the serial publisher bottleneck.
 
 ## Instrumentation and reproducibility
+
+Windows and Linux processes sample CPU time deltas and resident memory approximately once per second. The gateway collects app readings during health checks and worker readings from PostgreSQL heartbeats. Replay uses the recorded samples. The Prometheus endpoint reports current observations as `racelab_process_cpu_percent` and `racelab_process_resident_bytes`. It publishes shared local resources once. External databases, brokers and caches have no process measurements in the app.
 
 Gateway timing excludes request generation, JSON decoding before dispatch and return transit to the generator. Node failures and gateway rejections are included in the overall latency sample when routed through dispatch. Rejections before admission are outside it. Reads use immutable catalog titles. Cache fills and lookups can be combined in Cache duration. The local waterfall uses wall-clock offsets and inclusive spans. Clock skew can distort ordering across hosts. Jaeger is the source for sampled distributed spans. Polling and WebSocket frames share the same experiment model.
 

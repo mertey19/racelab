@@ -70,7 +70,11 @@ for (const [Fault, overrides] of cases) {
     assert.ok(f.Queries > 0 && f.Hits > 0);
   }
   if (c.Method === "queue") {
-    assert.ok(during.some((r) => r.Pending > 0));
+    if (Fault === "pause") assert.ok(during.some((r) => r.Pending > 0));
+    if (Fault === "capacity") {
+      assert.ok(frames.some((r) => r.Workers?.Connected === 1));
+      assert.ok(f.Workers?.Connected >= 3);
+    }
     assert.equal(f.Pending, 0);
   }
   if (["network", "failure", "downstream"].includes(Fault))

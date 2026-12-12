@@ -17,20 +17,24 @@ Test date 2026-12-13 in Europe/Istanbul. All workload figures come from local me
 | Grafana | Provisioned local data sources and dashboard using loopback URLs | Six panels, successful racelab_requests query through datasource proxy |
 | k6 | Reservation driver with 8 VUs, 500 iterations and two setup calls | First attempt 492/500 checks. Seeded initial pool health before publishing the run, then 500/500 checks |
 | k6 | Snapshot read scenario | 300 requests with zero HTTP errors |
-| Frontend | pnpm lint, typecheck, test, build | Passed including 9 Vitest tests and a Next.js standalone production build |
-| Chromium | Playwright against the production bundle and running Go services | 9 tests passed, including renderer controls, replay totals, frame export and the mobile inspector |
+| Frontend | pnpm lint, typecheck, test, build | Passed including 10 Vitest tests and a Next.js standalone production build |
+| Chromium | Playwright against the production bundle and running Go services | 10 tests passed, including live worker scaling, resource readings, renderer controls, replay totals, frame export and the mobile inspector |
 | Compose | docker compose config --quiet and docker compose --profile full config --quiet | Passed |
-| Containers | docker compose up --build and Testcontainers | Blocked by missing Docker Engine on both Windows pipes. WSL Ubuntu returned E_UNEXPECTED |
-| Kubernetes and hosted CI | Source configuration only | No deployment or hosted run |
+| Gateway interruption | Terminated the local gateway after three committed orders and restarted the cluster | Three bookings, one ticket left, no duplicates, last frame matched the interrupted report |
+| Worker scaling | Held deliveries for 5 seconds while admitting 350 orders with 40 tickets | Consumer count rose above three and settled at three. All 350 processed, 40 confirmed, zero oversold |
+| Retention | Tested grouped pruning in an isolated PostgreSQL schema | Preserved active, ready and unsettled runs, removed an expired comparison as a unit |
+| Process readings | Native Windows gateway, three app processes and worker | CPU and resident memory present for all five. Linux cross-build passed |
+| Hosted containers | [Initial Linux CI run](https://github.com/mertey19/racelab/actions/runs/49039448510) | Docker Compose, Testcontainers and Playwright passed. Docker Engine was unavailable on the Windows host |
+| Kubernetes | Manifest only | No cluster deployment |
 
 ## Browser observations
 
 The first standalone attempt lacked static assets at server startup. Copying .next/static before launching the server fixed the initial connection screen. The first 390 px capture revealed overlapping event tabs. Keeping each tab at intrinsic width and scrolling the tab row resolved this. A strict locator initially matched both the validation banner and Next.js route announcer. The regression now targets the validation banner explicitly.
 
-The 3D viewport test checked the document width, intersecting topology labels, canvas availability and uncaught browser errors during a real mixed workload. The final short samples were 27 FPS at 1920×1080, 34 at 1440×900, 38 at 1366×768, 39 at 1280×720 and 45 at 1024×768. The 390×844 run used 2D. Headless frame rates varied across repetitions. No sustained 60 FPS claim follows from these readings.
+The 3D viewport test checked the document width, intersecting topology labels, canvas availability and uncaught browser errors during a real mixed workload. The final short samples were 32 FPS at 1920×1080, 43 at 1440×900, 46 at 1366×768, 49 at 1280×720 and 44 at 1024×768. The 390×844 run used 2D. Headless frame rates varied across repetitions. No sustained 60 FPS claim follows from these readings.
 
 ## Reproduction and boundaries
 
 Run the commands in the [README](../README.md) with independent test data. The [recorded audits](run-audits.json) contain nine fault cases, two comparison variants, the recorded demo and the worker interruption case. The [demo sample file](demo/samples.json) records roughly one observation per second. The MP4 trims the initial browser setup from a real Playwright capture. A separate regression test checked that seeking to the first retained frame leaves Performance and the JSON export at the full 500 requests. The browser suite downloaded JSON, CSV and Markdown files and checked the run ID and confirmation count against the history API.
 
-A health probe failure and simulated exclusion can both remove an instance. In a shared-process queue benchmark 133 routed requests failed during one repetition, with samples showing no eligible app. The experiment was retained. Independent-process results cannot establish one root cause because resource contention and timing also changed. No source revision was available in the initially empty repository. OS-level resource usage and container limits were unavailable for the native benchmarks.
+A health probe failure and simulated exclusion can both remove an instance. In a shared-process queue benchmark 133 routed requests failed during one repetition, with samples showing no eligible app. The experiment was retained. Independent-process results cannot establish one root cause because resource contention and timing also changed. No source revision was available in the initially empty repository. The original native benchmark files predate process measurements. New runs report CPU and resident memory in the inspector.

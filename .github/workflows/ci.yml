@@ -7,15 +7,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.25.7'
           cache-dependency-path: backend/go.sum
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10.28.2
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24.13.0
       - run: go vet ./... && go test ./... && go test -race ./...
@@ -25,6 +25,12 @@ jobs:
       - run: pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build
         working-directory: apps/web
       - run: docker compose config --quiet && docker compose up --build -d --wait --wait-timeout 240
+      - name: Recover an interrupted experiment
+        run: |
+          id="$(node tests/integration/restart.mjs prepare)"
+          docker compose kill -s SIGKILL gateway
+          docker compose start gateway
+          node tests/integration/restart.mjs verify "$id"
       - run: pnpm exec playwright install --with-deps chromium --only-shell && pnpm exec playwright test
         working-directory: apps/web
       - if: failure()

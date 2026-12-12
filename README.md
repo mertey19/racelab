@@ -28,7 +28,7 @@ docker compose up --build
 
 Open [the lab](http://127.0.0.1:8080) after the gateway reports ready. Only the gateway publishes a port in the core profile. It also serves the Next.js application. Stop with `docker compose down`. Named volumes preserve the database and messages. Use a dedicated project and local-only credentials. The API has no authentication.
 
-**Verification status.** The local Windows setup ran with separate gateway, application, worker, database, cache, broker and frontend processes. Both Compose configurations passed validation. This host lacked a Docker Engine, so the container build, container startup and Testcontainers test remain unverified.
+**Verification.** The [GitHub Actions workflow](https://github.com/mertey19/racelab/actions/workflows/ci.yml) exercises Docker Compose, PostgreSQL via Testcontainers, and Chromium on Linux. The [verification record](docs/verification.md) also covers a native Windows installation with separate service processes.
 
 ## Demo and live architecture visualization
 
@@ -70,7 +70,7 @@ flowchart LR
   G & A1 & A2 & A3 & W -->|OTLP| J[Jaeger]
 ```
 
-One Go executable supports different process roles. The controller and generator share the gateway lifecycle. The worker process runs an outbox publisher and three consumers. The gateway owns one active workload at a time. Independent IDs scope inventory, idempotency keys, outbox rows and snapshots.
+One Go executable supports different process roles. The controller and generator share the gateway lifecycle. The worker process runs an outbox publisher and a pool of RabbitMQ consumers. The gateway owns one active workload at a time. Independent IDs scope inventory, idempotency keys, outbox rows and snapshots.
 
 ## Core engineering concepts and design decisions
 
@@ -94,7 +94,15 @@ The gateway implements round robin, smooth weighted round robin, least active re
 
 ### Chaos engineering
 
-Nine controls simulate unavailability, response delay, database delay on writes, Redis bypass, paused consumers, reduced worker capacity, network interruption, probabilistic failure and a slow dependency. The controls use application code with expiry. Worker throttling adds processing delay. The slow dependency is a timed wait inside the app. No experiment receives the Docker socket. The basic vs resilient pair changes several variables together. Use an isolated pair before drawing conclusions about any one variable.
+Nine controls simulate unavailability, response delay, database delay on writes, Redis bypass, paused consumers, reduced worker capacity, network interruption, probabilistic failure and a slow dependency. The controls use application code with expiry. The capacity fault reduces the consumer pool to one until the fault clears. The slow dependency is a timed wait inside the app. No experiment receives the Docker socket. The basic vs resilient pair changes several variables together. Use an isolated pair before drawing conclusions about any one variable.
+
+### Try worker scaling and recovery
+
+Choose **Queue Overload** in Experiments. Select **Workers** on the map to compare connected consumers with the target as the backlog grows. The default pool starts at three and scales up to six. A five-second cooldown limits connection churn. Set `RACELAB_MAX_CONSUMERS` to a value from 1 to 10 to change the ceiling per worker process.
+
+If the gateway exits during an experiment, start it again and open **History**. The recovered run is marked `interrupted`. Its last saved HTTP observations and a fresh SQL audit are available for replay. The gateway never resubmits the workload. An interrupted queue run gets a final audit once accepted orders settle.
+
+**History retention is opt-in.** The default `RACELAB_HISTORY_LIMIT=0` preserves history. A positive value keeps that many recent completed batches and permanently removes older eligible runs at startup and after each workload. A comparison, its repetitions and its warm-ups count as one batch. Unstarted, active and unsettled batches stay protected. See [storage and recovery](docs/design.md#storage-and-recovery).
 
 ## Observability
 
@@ -102,7 +110,7 @@ Nine controls simulate unavailability, response delay, database delay on writes,
 OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose --profile full up --build
 ```
 
-The full profile includes [Prometheus](http://127.0.0.1:9090), [Grafana](http://127.0.0.1:3001/d/race) and [Jaeger](http://127.0.0.1:16686). Grafana provisions the sources and a six-panel dashboard. Set the OTLP endpoint before starting the processes. The SDK samples 10% of root traces and propagates the decision through HTTP and the outbox. The UI also records local durations for recent requests. Use the trace ID in Jaeger for exported spans. CPU and memory usage remain N/A.
+The full profile includes [Prometheus](http://127.0.0.1:9090), [Grafana](http://127.0.0.1:3001/d/race) and [Jaeger](http://127.0.0.1:16686). Grafana provisions the sources and a nine-panel dashboard. Set the OTLP endpoint before starting the processes. The SDK samples 10% of root traces and propagates the decision through HTTP and the outbox. The UI also records local durations for recent requests. Use the trace ID in Jaeger for exported spans. The inspector shows sampled process CPU and resident memory on Windows and Linux. One fully occupied logical core reads 100%. Shared roles in local mode report the same process. Older recordings and unavailable readings display N/A.
 
 ## Benchmark methodology
 
@@ -184,12 +192,12 @@ Set TEST_DATABASE_URL and TEST_REDIS_ADDR to dedicated test services to enable t
 
 ## Known limitations and roadmap
 
-- The controller is single-writer and local. An abrupt gateway exit can leave an unfinished run. Messages already committed to the outbox can finish after an emergency stop.
-- Snapshots retain at most 600 frames per run at approximately 2 Hz. The latest 64 events feed the console. Intermediate replay frames include at most 12. The final frame can include 64. Experiments accumulate until the operator archives the database.
+- One gateway owns each lab schema. Recovery preserves the last saved HTTP totals. A crash can lose observations between checkpoints. Messages already committed to the outbox can finish after an emergency stop.
+- Snapshots retain at most 600 frames per run at approximately 2 Hz. The latest 64 events feed the console. Intermediate replay frames include at most 12. The final frame can include 64. Completed batches accumulate unless retention is configured.
 - The queue is intentionally conservative. A serial publisher waits for each broker confirmation. A requested rate is a ceiling target, and duration limits can end a run early.
 - Desktop headless Chromium samples varied by viewport and host load. The 60 FPS target was not sustained across all sizes. The mobile layout defaults to 2D.
-- [Kubernetes manifests](infrastructure/kubernetes/lab.yaml) target a local cluster. Cluster execution, container startup and hosted CI remain unverified.
-- Future work includes restart reconciliation, bounded retention across experiments, resource accounting per process and a repeatable GPU benchmark on desktop hardware.
+- [Kubernetes manifests](infrastructure/kubernetes/lab.yaml) target a local cluster. The Kubernetes deployment has not been exercised.
+- The remaining graphics work is a sustained benchmark on desktop GPU hardware. Headless results depend on the host and renderer.
 
 ## Author
 
