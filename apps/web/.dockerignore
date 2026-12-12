@@ -1,0 +1,8 @@
+node_modules
+.next
+test-results
+*.log
+
+*.tsbuildinfo
+next-env.d.ts
+playwright-report

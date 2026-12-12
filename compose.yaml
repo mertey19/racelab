@@ -1,0 +1,95 @@
+name: racelab
+x-lab-env: &env
+  DATABASE_URL: postgres://lab:${PG_PASSWORD:-localonly}@db:5432/lab?sslmode=disable
+  REDIS_ADDR: redis:6379
+  AMQP_URL: amqp://lab:${MQ_PASSWORD:-localonly}@rabbit:5672/
+  GIT_COMMIT: ${GIT_COMMIT:-}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+x-app: &app
+  build: ./backend
+  depends_on:
+    db: {condition: service_healthy}
+    redis: {condition: service_healthy}
+  healthcheck:
+    test: ["CMD", "/lab", "probe", "health"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+services:
+  db:
+    image: postgres:17.7-alpine
+    environment:
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-localonly}
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U lab -d lab"]
+      interval: 2s
+      retries: 30
+  redis:
+    image: redis:7.4.2-alpine
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 2s
+      retries: 30
+  rabbit:
+    image: rabbitmq:4.1.4-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: lab
+      RABBITMQ_DEFAULT_PASS: ${MQ_PASSWORD:-localonly}
+    volumes: ["mq:/var/lib/rabbitmq"]
+    healthcheck:
+      test: ["CMD","rabbitmq-diagnostics","-q","ping"]
+      interval: 5s
+      retries: 30
+  app1:
+    <<: *app
+    environment: {<<: *env, ROLE: app-01}
+  app2:
+    <<: *app
+    environment: {<<: *env, ROLE: app-02}
+  app3:
+    <<: *app
+    environment: {<<: *env, ROLE: app-03}
+  worker:
+    build: ./backend
+    environment: {<<: *env, ROLE: worker}
+    depends_on:
+      db: {condition: service_healthy}
+      rabbit: {condition: service_healthy}
+  web:
+    build: ./apps/web
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      retries: 30
+  gateway:
+    build: ./backend
+    environment: {<<: *env, ROLE: gateway}
+    ports: ["127.0.0.1:8080:8080"]
+    healthcheck:
+      test: ["CMD","/lab","probe","api/v1/health"]
+      interval: 3s
+      retries: 30
+    depends_on:
+      app1: {condition: service_healthy}
+      app2: {condition: service_healthy}
+      app3: {condition: service_healthy}
+      web: {condition: service_healthy}
+      worker: {condition: service_started}
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [full]
+    volumes: ["./infrastructure/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["127.0.0.1:9090:9090"]
+  grafana:
+    image: grafana/grafana:12.1.0
+    profiles: [full]
+    volumes: ["./infrastructure/grafana:/etc/grafana/provisioning:ro"]
+    ports: ["127.0.0.1:3001:3000"]
+    depends_on: [prometheus]
+  jaeger:
+    image: jaegertracing/all-in-one:1.76.0
+    profiles: [full]
+    ports: ["127.0.0.1:16686:16686"]
+volumes: {db: {}, mq: {}}
