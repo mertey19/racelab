@@ -1,0 +1,359 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+spec:
+  selector: {app: racelab-db}
+  ports:
+    - port: 5432
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: racelab-db
+spec:
+  strategy: {type: Recreate}
+  replicas: 1
+  selector:
+    matchLabels: {app: racelab-db}
+  template:
+    metadata:
+      labels: {app: racelab-db}
+    spec:
+      containers:
+        - name: db
+          image: postgres:17.7-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: POSTGRES_USER
+              value: "lab"
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: racelab, key: pg-password}
+          readinessProbe:
+            tcpSocket: {port: 5432}
+            periodSeconds: 4
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: racelab-db
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: racelab-db
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+spec:
+  selector: {app: racelab-redis}
+  ports:
+    - port: 6379
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: racelab-redis
+spec:
+  strategy: {type: Recreate}
+  replicas: 1
+  selector:
+    matchLabels: {app: racelab-redis}
+  template:
+    metadata:
+      labels: {app: racelab-redis}
+    spec:
+      containers:
+        - name: redis
+          image: redis:7.4.2-alpine
+          imagePullPolicy: IfNotPresent
+          readinessProbe:
+            tcpSocket: {port: 6379}
+            periodSeconds: 4
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbit
+spec:
+  selector: {app: racelab-rabbit}
+  ports:
+    - port: 5672
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: racelab-rabbit
+spec:
+  strategy: {type: Recreate}
+  replicas: 1
+  selector:
+    matchLabels: {app: racelab-rabbit}
+  template:
+    metadata:
+      labels: {app: racelab-rabbit}
+    spec:
+      hostname: rabbit
+      containers:
+        - name: rabbit
+          image: rabbitmq:4.1.4-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: RABBITMQ_DEFAULT_USER
+              value: "lab"
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom:
+                secretKeyRef: {name: racelab, key: mq-password}
+          readinessProbe:
+            tcpSocket: {port: 5672}
+            periodSeconds: 4
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/rabbitmq
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: racelab-rabbit
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: racelab-rabbit
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector: {app: racelab-web}
+  ports:
+    - port: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: racelab-web
+spec:
+  strategy: {type: Recreate}
+  replicas: 1
+  selector:
+    matchLabels: {app: racelab-web}
+  template:
+    metadata:
+      labels: {app: racelab-web}
+    spec:
+      containers:
+        - name: web
+          image: racelab-web:local
+          imagePullPolicy: IfNotPresent
+          readinessProbe:
+            httpGet: {path: /, port: 3000}
+            periodSeconds: 4
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app1
+spec:
+  selector: {app: racelab-app1}
+  ports:
+    - port: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: racelab-app1
+spec:
+  strategy: {type: Recreate}
+  replicas: 1
+  selector:
+    matchLabels: {app: racelab-app1}
+  template:
+    metadata:
+      labels: {app: racelab-app1}
+    spec:
+      containers:
+        - name: app1
+          image: racelab-backend:local
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ROLE
+              value: "app-01"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: racelab, key: database-url}
+            - name: REDIS_ADDR
+              value: "redis:6379"
+            - name: AMQP_URL
+              valueFrom:
+                secretKeyRef: {name: racelab, key: amqp-url}
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+            periodSeconds: 4
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app2
+spec:
+  selector: {app: racelab-app2}
+  ports:
+    - port: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: racelab-app2
+spec:
+  strategy: {type: Recreate}
+  replicas: 1
+  selector:
+    matchLabels: {app: racelab-app2}
+  template:
+    metadata:
+      labels: {app: racelab-app2}
+    spec:
+      containers:
+        - name: app2
+          image: racelab-backend:local
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ROLE
+              value: "app-02"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: racelab, key: database-url}
+            - name: REDIS_ADDR
+              value: "redis:6379"
+            - name: AMQP_URL
+              valueFrom:
+                secretKeyRef: {name: racelab, key: amqp-url}
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+            periodSeconds: 4
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app3
+spec:
+  selector: {app: racelab-app3}
+  ports:
+    - port: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: racelab-app3
+spec:
+  strategy: {type: Recreate}
+  replicas: 1
+  selector:
+    matchLabels: {app: racelab-app3}
+  template:
+    metadata:
+      labels: {app: racelab-app3}
+    spec:
+      containers:
+        - name: app3
+          image: racelab-backend:local
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ROLE
+              value: "app-03"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: racelab, key: database-url}
+            - name: REDIS_ADDR
+              value: "redis:6379"
+            - name: AMQP_URL
+              valueFrom:
+                secretKeyRef: {name: racelab, key: amqp-url}
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+            periodSeconds: 4
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: racelab-worker
+spec:
+  strategy: {type: Recreate}
+  replicas: 1
+  selector:
+    matchLabels: {app: racelab-worker}
+  template:
+    metadata:
+      labels: {app: racelab-worker}
+    spec:
+      containers:
+        - name: worker
+          image: racelab-backend:local
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ROLE
+              value: "worker"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: racelab, key: database-url}
+            - name: REDIS_ADDR
+              value: "redis:6379"
+            - name: AMQP_URL
+              valueFrom:
+                secretKeyRef: {name: racelab, key: amqp-url}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+spec:
+  selector: {app: racelab-gateway}
+  ports:
+    - port: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: racelab-gateway
+spec:
+  strategy: {type: Recreate}
+  replicas: 1
+  selector:
+    matchLabels: {app: racelab-gateway}
+  template:
+    metadata:
+      labels: {app: racelab-gateway}
+    spec:
+      containers:
+        - name: gateway
+          image: racelab-backend:local
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ROLE
+              value: "gateway"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: racelab, key: database-url}
+            - name: REDIS_ADDR
+              value: "redis:6379"
+            - name: AMQP_URL
+              valueFrom:
+                secretKeyRef: {name: racelab, key: amqp-url}
+          readinessProbe:
+            httpGet: {path: /api/v1/health, port: 8080}
+            periodSeconds: 4
