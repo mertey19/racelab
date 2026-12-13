@@ -1,16 +1,18 @@
+import { assertRecovery, nonnegative } from "./metrics.mjs";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 async function call(path, body) {
-  const r = await fetch(
-    "http://127.0.0.1:8080/api/v1/" + path,
-    body
+  const r = await fetch("http://127.0.0.1:8080/api/v1/" + path, {
+    signal: AbortSignal.timeout(10000),
+    redirect: "error",
+    ...(body
       ? {
           method: "POST",
           body: JSON.stringify(body),
           headers: { "Content-Type": "application/json" },
         }
-      : {},
-  );
+      : {}),
+  });
   const data = await r.json();
   assert.ok(r.ok, JSON.stringify(data));
   return data;
@@ -22,6 +24,18 @@ async function finish(id) {
     const f = await call(path);
     if (["ready", "running", "draining"].includes(f.State)) continue;
     assert.equal(f.State, "finished");
+    for (const key of [
+      "Completed",
+      "Errors",
+      "Confirmed",
+      "Oversold",
+      "Remaining",
+      "Pending",
+      "Hits",
+      "Queries",
+      "Processed",
+    ])
+      assert.ok(nonnegative(f[key]), "invalid " + key);
     assert.equal(f.Completed, f.Config.Total);
     if (f.Config.Method !== "naive") {
       assert.equal(f.Remaining + f.Confirmed, f.Config.Stock);
@@ -29,7 +43,7 @@ async function finish(id) {
       assert.equal(f.Duplicates, 0);
     }
     const frames = await call(path + "/replay");
-    assert.ok(frames.length && frames.at(-1).Confirmed === f.Confirmed);
+    assert.deepEqual(frames.at(-1), f);
     return { f, frames };
   }
   throw Error("run timeout " + id);
@@ -41,7 +55,7 @@ const cases = [
   ["database", { Delay: 50 }],
   ["redis", { Reads: 100, Cache: true }],
   ["pause", { Method: "queue" }],
-  ["capacity", { Method: "queue" }],
+  ["capacity", { Method: "queue", FaultFor: 4, Total: 600 }],
   ["network", {}],
   ["failure", { Probability: 100 }],
   ["downstream", { Delay: 500, Timeout: 150 }],
@@ -63,23 +77,35 @@ for (const [Fault, overrides] of cases) {
   assert.ok(during.length > 0);
   assert.equal(f.Fault, "");
   if (Fault === "offline") {
-    assert.ok(during.every((r) => !r.Nodes[1].Healthy));
-    assert.ok(f.Nodes[1].Healthy && f.RecoveryMS >= 0);
+    assert.ok(during.every((r) => r.Nodes[1]?.Healthy === false));
   }
+  if (
+    ["offline", "latency", "network", "failure", "downstream"].includes(Fault)
+  )
+    assertRecovery(f, 1);
   if (Fault === "redis") {
     assert.ok(f.Queries > 0 && f.Hits > 0);
   }
   if (c.Method === "queue") {
     if (Fault === "pause") assert.ok(during.some((r) => r.Pending > 0));
     if (Fault === "capacity") {
-      assert.ok(frames.some((r) => r.Workers?.Connected === 1));
-      assert.ok(f.Workers?.Connected >= 3);
+      assert.ok(during.some((r) => r.Workers?.Connected === 1));
+      assert.ok(
+        Number.isInteger(f.Workers?.Connected) && f.Workers.Connected >= 3,
+      );
     }
     assert.equal(f.Pending, 0);
   }
   if (["network", "failure", "downstream"].includes(Fault))
     assert.ok(f.Errors > 0);
-  console.log(Fault, ID, f.Completed, f.Errors, f.Confirmed, f.RecoveryMS);
+  console.log(
+    Fault,
+    ID,
+    f.Completed,
+    f.Errors,
+    f.Confirmed,
+    nonnegative(f.RecoveryMS) ? f.RecoveryMS : "N/A",
+  );
 }
 const shared = {
   ...Defaults,
@@ -98,7 +124,12 @@ assert.equal(a.Config.Seed, b.Config.Seed);
 assert.equal(a.Config.Group, b.Config.Group);
 assert.equal(a.Nodes.length, 1);
 assert.equal(b.Nodes.length, 3);
-assert.ok(b.Hits > 0 && b.Processed > 0);
+assert.ok(
+  nonnegative(b.Hits) &&
+    b.Hits > 0 &&
+    nonnegative(b.Processed) &&
+    b.Processed > 0,
+);
 assert.equal(b.Pending, 0);
 console.log(
   "Basic vs resilient",

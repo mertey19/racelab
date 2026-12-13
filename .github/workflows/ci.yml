@@ -6,6 +6,17 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:17.7-alpine
+        env:
+          POSTGRES_PASSWORD: integration-only
+        ports: ['5432/tcp']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 20
+      redis:
+        image: redis:7.4.2-alpine
+        ports: ['6379/tcp']
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -18,21 +29,40 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.13.0
-      - run: go vet ./... && go test ./... && go test -race ./...
+      - run: node --test tests/node/*.test.mjs
+      - run: go vet ./... && go test -coverprofile=coverage.out ./... && go test -race ./...
         working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgres://postgres:integration-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
+          TEST_REDIS_ADDR: 127.0.0.1:${{ job.services.redis.ports[6379] }}
       - run: go test -v ./...
         working-directory: tests/integration
         env:
           GOTOOLCHAIN: auto
+          TEST_REDIS_ADDR: 127.0.0.1:${{ job.services.redis.ports[6379] }}
       - run: pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build
         working-directory: apps/web
-      - run: docker compose config --quiet && docker compose up --build -d --wait --wait-timeout 240
-      - name: Recover an interrupted experiment
+      - run: docker compose config --quiet && docker compose --profile full config --quiet && docker compose up --build -d --wait --wait-timeout 240
+      - name: Recover an interrupted comparison
         run: |
           id="$(node tests/integration/restart.mjs prepare)"
           docker compose kill -s SIGKILL gateway
           docker compose start gateway
           node tests/integration/restart.mjs verify "$id"
+      - name: Settle a stopped queue after worker redelivery
+        run: |
+          id="$(node tests/integration/restart.mjs queue)"
+          docker compose kill -s SIGKILL worker
+          node tests/integration/restart.mjs stop "$id"
+          docker compose start worker
+          node tests/integration/restart.mjs stopped "$id"
+      - name: Restore pending orders after gateway failure
+        run: |
+          id="$(node tests/integration/restart.mjs queue)"
+          docker compose kill -s SIGKILL gateway
+          docker compose start gateway
+          node tests/integration/restart.mjs interrupted "$id"
+      - run: node tests/integration/scenarios.mjs
       - run: pnpm exec playwright install --with-deps chromium --only-shell && pnpm exec playwright test
         working-directory: apps/web
       - if: failure()
