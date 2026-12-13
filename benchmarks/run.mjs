@@ -72,7 +72,7 @@ export function configurations({ Defaults, Limit }, args) {
     : methods.map((Method, i) => ({
         ...config,
         Name: concert
-          ? "Concert ticket disaster"
+          ? "Concert ticket sale"
           : queue
             ? "Queue comparison"
             : "Ten tickets",

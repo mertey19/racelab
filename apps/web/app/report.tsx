@@ -26,8 +26,7 @@ const labels: Record<string, string> = {
   WorkerQueries: "Worker reservation SQL",
 };
 export function Report({ rows }: { rows: Frame[] }) {
-  if (!rows.length)
-    return <p>Finish a workload to inspect measured results.</p>;
+  if (!rows.length) return <p>Results will appear here when a run ends.</p>;
   const groups = Array.from(new Set(rows.map((r) => r.Config.Variant))).map(
     (key) => rows.filter((r) => r.Config.Variant === key),
   );
@@ -42,9 +41,8 @@ export function Report({ rows }: { rows: Frame[] }) {
         ))}
       </div>
       <p>
-        Mean ± population SD across recorded runs. HTTP acceptance and final
-        confirmation are counted separately. Shared host resources can affect
-        both variants.
+        Values show the mean ± population standard deviation across runs.
+        Accepted counts queued orders. Confirmed counts booked seats.
       </p>
       <table>
         <thead>
@@ -53,7 +51,8 @@ export function Report({ rows }: { rows: Frame[] }) {
             {groups.map(([r, ...rest]) => (
               <th key={r.ID}>
                 {r.Config.Variant} · {r.Config.Method} · {r.Config.Instances}{" "}
-                app(s) · n={rest.length + 1}
+                {r.Config.Instances === 1 ? "app" : "apps"} · n=
+                {rest.length + 1}
               </th>
             ))}
           </tr>

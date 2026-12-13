@@ -1,8 +1,10 @@
-# RaceLab engineering notes
+# Running RaceLab
+
+[Local setup](#local-operation) · [Booking a seat](#request-lifecycle) · [Recovery](#storage-and-recovery) · [Benchmarks](#benchmarks) · [Tracing](#observability)
 
 ## Local operation
 
-Use an isolated PostgreSQL database, a disposable Redis instance and a dedicated RabbitMQ virtual host. The application owns the tables and queue it declares. Do not connect this educational workload to production infrastructure.
+For Docker Compose, follow the [quick start](../README.md#reproduce-the-race). For a native setup, use Go 1.25.7, Node.js 24 and pnpm 10.28.2. Give the lab its own PostgreSQL database, Redis instance and RabbitMQ virtual host. The gateway applies the [SQL migrations](../backend/migrations/) on startup.
 
 | Variable | Scope |
 | --- | --- |
@@ -16,14 +18,29 @@ Use an isolated PostgreSQL database, a disposable Redis instance and a dedicated
 | ROLE | local, gateway, app-01, app-02, app-03 or worker |
 | LOCAL_CLUSTER | Set to 1 for independent processes on the same loopback network |
 
-For native Windows development install Go 1.25.7, Node 24, pnpm 10.28.2 and the three data services. Start the web server in a separate terminal. Use `pnpm dev` in apps/web or build with `pnpm build`, copy .next/static into .next/standalone/.next/static and run `node .next/standalone/server.js` with HOSTNAME set to 127.0.0.1. A standalone bundle must see the files on startup.
+Start the UI in one terminal.
+
+```sh
+cd apps/web
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+For a standalone build, run `pnpm build` instead. Copy `.next/static` into `.next/standalone/.next/static` before starting `node .next/standalone/server.js` with `HOSTNAME=127.0.0.1`. If the page stays on the connection screen, check that the browser can load those static files.
+
+In a second terminal, set the three service addresses and run `go run .` from `backend/`. Open [the gateway](http://127.0.0.1:8080). In this mode the gateway, three apps on ports 8181–8183 and worker share a process and a pool of 12 PostgreSQL connections. A busy pool can delay readiness probes.
+
+### Separate processes on Windows
+
+Use [cluster.ps1](../scripts/cluster.ps1) to give each role its own connection pool. The script launches five processes, restarts the worker if it exits and stops its children when the script ends. Run these commands from the repository root with the addresses of your local services.
 
 ```powershell
 # Run at the repository root with a dedicated database and broker.
 $env:DATABASE_URL = 'postgres://lab:localonly@127.0.0.1:5432/lab?sslmode=disable'
 $env:REDIS_ADDR = '127.0.0.1:6379'
 $env:AMQP_URL = 'amqp://lab:localonly@127.0.0.1:5672/'
-$env:OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:4318'
+# Optional when running a local collector
+# $env:OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:4318'
 New-Item -Force -ItemType Directory .tools
 Push-Location backend
 go build -o ../.tools/cluster.exe .
@@ -31,15 +48,35 @@ Pop-Location
 .\scripts\cluster.ps1
 ```
 
-The script supervises five local roles, restarts the worker if it exits and closes its children on termination. The default Go role instead starts three HTTP listeners, the gateway and optional worker goroutines in one process. Its PostgreSQL pool is shared across these roles. A shared pool may starve readiness probes during load. Each independent process has its own pool with a maximum of 12 connections. Reserve PostgreSQL connection headroom for diagnostics.
-
-## Live workspace
-
-The [topology](design/studio/topology.png) subscribes to the same WebSocket stream as the 3D view. Each bar shows the change in a server's cumulative request count divided by the elapsed time between samples. An offline interval starts at the first unhealthy sample and ends at the first healthy one. Resolution depends on the sampling interval.
-
-The [request log](design/studio/requests.png) and inspector follow the playhead. Performance uses the latest frame in the recording, so its summary remains stable during replay. **Export** saves the available frames and final snapshot as JSON. History offers separate JSON, CSV and Markdown reports. On [mobile](design/studio/mobile.png), select an instance and use **Inspect** to reach its metrics.
-
 ## Request lifecycle
+
+The [generator](../backend/traffic.go) sends HTTP requests back through the gateway. A request can read the catalog or try to book a seat. Redis caches each run's catalog title for 60 seconds. The app always checks available seats in PostgreSQL.
+
+```mermaid
+flowchart LR
+  UI[Next.js / React] <-->|REST + WebSocket| G[Gateway and controller]
+  T[Bounded generator] -->|loopback HTTP| G
+  G --> B[Go load balancer]
+  B --> A1[app-01]
+  B --> A2[app-02]
+  B --> A3[app-03]
+  A1 & A2 & A3 --> P[(PostgreSQL)]
+  A1 & A2 & A3 --> C[(Redis catalog)]
+  P -->|outbox| D[Publisher]
+  D -->|confirmed publish| Q[RabbitMQ]
+  Q --> W[Consumers]
+  W -->|idempotent transaction| P
+  G -->|audits and snapshots| P
+  M[Prometheus] -->|scrape| G
+  F[Grafana] --> M
+  G & A1 & A2 & A3 & W -->|OTLP| J[Jaeger]
+```
+
+### Booking keys
+
+A booking starts by inserting a row in `reservations`. PostgreSQL enforces uniqueness on `(id, token)`, so a retry with the same key cannot sell a second seat. If the stock update fails, the transaction rolls back the insert. A rejected synchronous request can then reuse that key.
+
+A timeout can arrive after a write commits. Check `GET /api/v1/reservations?id=ID` before deciding what to retry. For a queued order, `GET /api/v1/workers?id=ID` also shows the outbox outcome. Both lists take an `offset` and return up to 50 rows.
 
 ```mermaid
 sequenceDiagram
@@ -68,57 +105,118 @@ sequenceDiagram
   end
 ```
 
-A claim is a reservation row under the unique composite key (id, token). Within a safe write transaction that row becomes visible only when the stock mutation commits. Rejections roll back the claim. A caller can reuse a rejected token. Success prevents any second sale for the same token. The queue has a second uniqueness boundary at admission. The client should reconcile timeouts against the reservation list.
+### The last seat
 
-The consumer can commit a reservation before its outcome update succeeds. Redelivery sees the unique key and treats the previous commit as confirmation. This gives at most one committed business effect per token under at-least-once delivery. It assumes a durable broker, an intact SQL database and eventual publisher and consumer availability. A poison message or broken connection can delay recovery. There is no dead-letter workflow in this version.
+In [the barrier test](../backend/database.go), A and B each read the last seat and return their database connections to the pool. Both wait until the controller has seen the two reads. It lets A commit first, then releases B. The five-second deadline keeps a missing read from stalling the demo. These steps run directly against SQL, so they have no HTTP latency.
 
-## The lost update
+The audit reads inventory, bookings, duplicate keys and pending orders in a single PostgreSQL statement. Compare `confirmed + remaining` with the starting stock. If two buyers each read 10 and write 9, the database has two sales and nine remaining. That exposes a lost update even before the sale oversells.
 
-With stock one, read A and read B can both obtain one. Each handler subsequently writes the absolute value zero and inserts a different reservation. The inventory check constraint holds while the accounting invariant fails. The demonstrator reads outside any open transaction, returns the connections to the pool and waits on two independent gates. A five-second context bounds the rendezvous. Once both reads arrive the controller releases A then B. Snapshot intervals separate the steps in the UI. No HTTP latency is inferred for this direct SQL exercise.
-
-The audit selects stock, counts, duplicate tokens and outstanding work within a single PostgreSQL statement snapshot. Oversold seats equal max(confirmed minus initial stock, 0). In a safe run with no replenishment, remaining plus confirmed must equal initial stock. A naive workload may lose an update without overselling yet. The accounting sum detects that case as well.
-
-### Locking costs
-
-- Pessimistic locking serializes decisions while the selected row remains locked. It can spend much of the request waiting.
-- Optimistic locking rejects stale versions. Four additional attempts use cancellable exponential backoff. A final conflict becomes a business rejection. Every attempt starts a new transaction.
-- A conditional decrement uses one stock statement. PostgreSQL checks the predicate while coordinating competing writers. The reservation insert is a separate statement in the same transaction.
-- The outbox trades synchronous confirmation for buffering. Admission latency alone understates the customer wait. The publisher keeps one transaction open while waiting for each confirm. This deliberately simple design limits throughput.
-
-## Traffic, health and faults
-
-The generator caps total attempts at 100,000. A workload ends on its request budget, time cap or cancellation. The generator compensates for timer granularity with at most one concurrency window of catch-up. Ramp mode changes both admission capacity and pacing. A full channel applies backpressure. Redirects are disabled. The traffic target is fixed to the gateway on loopback and the router knows three internal application destinations.
-
-The application probes run about once per second with a 700 ms deadline. Health, simulated exclusion and the circuit deadline jointly decide eligibility. The circuit reopens to normal traffic after its cooldown. It has no dedicated half-open sampling state. The policy called least connections measures in-flight requests, which can differ from TCP connection counts under keep-alive. Hash routing uses a stable highest-score choice across healthy nodes. Weights affect only smooth weighted round robin.
-
-Redis faults bypass the cache. Network faults reject a routed request in the gateway. Failure probability is a deterministic hash threshold per request key. No OS settings change. Pause and reduced capacity live on the experiment row with automatic expiry. The capacity fault reduces the actual number of consumer subscriptions to one. Recovery is reported in two ways. Recovery is the delay after the target expiry until the fault is removed, clamped at zero for early removal. RecoveryMS measures time from removal to the first successful response that started afterwards on the affected app. It can be unavailable for non-app faults or if the experiment finishes first.
-
-## Storage and recovery
-
-A dedicated PostgreSQL session holds an advisory lock scoped to the lab schema. A second gateway targeting the same schema refuses to start. The gateway probes the session every two seconds and stops if it loses the connection. The lock coordinates one local controller. It does not provide multi-region leadership or fencing.
-
-On startup the gateway locks each abandoned running row, reads the latest frame, clears temporary worker faults and refreshes ticket and queue counts from SQL. Without a checkpoint it uses the experiment creation time and keeps HTTP counters at zero. A single transaction stores the interrupted result and replay frame. The generator never resumes automatically. Every two seconds the gateway revisits interrupted, stopped and failed reports that still show pending orders. A row lock serializes audit corrections. When the SQL counts change, a transaction writes the revised report and the next replay frame. Only after commit can the live view publish it. This preserves the original state, elapsed time, stop reason and HTTP counters. A later change in confirmed sales is a worker outcome.
-
-The optional history limit ranks settled groups by creation time. It deletes their child rows and experiment records in one transaction. Ready or active runs, unconfirmed publishes, unsettled deliveries and pending recovery audits protect the entire comparison group. Retention remains disabled by default.
+| Strategy | Where a competing request waits or retries |
+| --- | --- |
+| Pessimistic | `SELECT FOR UPDATE` holds the inventory row until the transaction ends. |
+| Optimistic | A version mismatch starts a new transaction after a short backoff. Four retries are allowed before the app reports `contended`. |
+| Atomic | PostgreSQL rechecks `stock > 0` when the writer gets the row. The decrement and reservation commit together. |
+| Queue | The HTTP request ends at admission. The worker uses the atomic strategy when it receives the order. |
 
 ## Worker pool
 
-Every 500 ms the supervisor counts outstanding outbox orders. It targets one subscription per 24 outstanding orders, bounded by the normal floor of three and the configurable ceiling. A ceiling below three lowers the floor too. Higher demand scales the pool immediately. Lower demand must persist for five seconds. The capacity fault overrides the floor until expiry. Each consumer owns its own connection, reconnect loop and prefetch of one.
+The app writes a unique outbox row before it returns HTTP 202. The [publisher](../backend/broker.go) locks one unsent row and waits for RabbitMQ to confirm the message before marking it sent. The consumer acknowledges delivery after it records the outcome.
 
-A heartbeat reports connected subscriptions separately from the desired count. The gateway ignores samples older than three seconds. Each process sees the same shared backlog. The lab normally runs one worker process. Scaling subscriptions cannot remove the serial publisher bottleneck.
+Two crash windows explain why the same token matters.
 
-## Instrumentation and reproducibility
+- If the publisher exits after RabbitMQ accepts a message but before PostgreSQL records the confirmation, the next publisher can send it again.
+- If the consumer exits after booking the seat but before recording the outcome, redelivery finds the existing booking. The consumer records that confirmation without decrementing stock again.
 
-Windows and Linux processes sample CPU time deltas and resident memory approximately once per second. The gateway collects app readings during health checks and worker readings from PostgreSQL heartbeats. Replay uses the recorded samples. The Prometheus endpoint reports current observations as `racelab_process_cpu_percent` and `racelab_process_resident_bytes`. It publishes shared local resources once. External databases, brokers and caches have no process measurements in the app.
+Delivery is at least once. Progress depends on PostgreSQL, a durable broker and a running worker. A message that repeatedly fails processing can keep returning to the queue. There is no dead-letter queue.
 
-Gateway timing excludes request generation, JSON decoding before dispatch and return transit to the generator. Node failures and gateway rejections are included in the overall latency sample when routed through dispatch. Rejections before admission are outside it. Reads use immutable catalog titles. Cache fills and lookups can be combined in Cache duration. The local waterfall uses wall-clock offsets and inclusive spans. Clock skew can distort ordering across hosts. Jaeger is the source for sampled distributed spans. Polling and WebSocket frames share the same experiment model. For targeted faults, `RecoveryMS` measures the time from fault removal to a successful response on the affected instance. A request already in flight at removal cannot qualify. The frame records the removal time, qualifying request start, node and HTTP status. `Recovery` measures the delay in removing the injection after its scheduled expiry. It is a separate clock.
+Every 500 ms the [pool supervisor](../backend/workers.go) checks the backlog. It requests one consumer per 24 outstanding orders, normally between three and six. `RACELAB_MAX_CONSUMERS` sets the ceiling and can lower the minimum below three. The pool grows immediately and waits five seconds before shrinking. Each consumer has its own AMQP connection and takes one message at a time.
 
-Each active run retains append-only latency samples. Readers share exact distributions keyed by the sample count for the run and each instance. A snapshot copies the live event and node data under the run lock. Percentile sorting works on a private copy outside that lock. Run status, health and counters are collected on each read even when sample counts are unchanged.
+On the **Workers** panel, compare the target with the connected count. The gateway ignores heartbeats older than three seconds. Adding consumers helps when processing falls behind. It has little effect when the publisher is waiting for broker confirmations.
 
-A sequence number orders up to 600 persisted snapshots per experiment. Request logs are bounded to 64 entries in memory. Replay can step or seek within the retained interval. A sub-interval fault may never be captured. A run stopped with work outstanding can have later durable confirmations. The report reflects the audit time. Use GET /api/v1/reservations?id=ID and GET /api/v1/workers?id=ID to reconcile late outcomes. HTTP query offset paginates in groups of 50.
+## Traffic, health and faults
 
-Warm-ups use separate IDs. This warms transport and database paths and leaves a fresh catalog key for the measured run. The CLI requests `POST /api/v1/benchmarks?order=balanced`, alternating AB and BA across measured repetitions on one host. The default API order remains the submitted order. For formal testing use an even number of repetitions, record hardware and resource limits, isolate environmental load and compare the same completion boundary. The basic vs resilient pair changes the server count, reservation algorithm, caching and delivery model together. Both use the same gateway scaffold.
+The generator stops at 100,000 requests, the configured total, the time limit or cancellation, whichever comes first. Its concurrency limit is `min(256, max(8, 16 × GOMAXPROCS))`. Ramp mode changes both pacing and the number of requests allowed in flight. A full channel blocks new requests. The generator can catch up by at most one concurrency window. Its only destination is the loopback gateway and it rejects redirects.
+
+The [balancer](../backend/balancer.go) supports round robin, smooth weighted round robin, seeded random choice, least active requests and rendezvous hashing. **Least connections** counts in-flight requests. Multiple requests may reuse a TCP connection.
+
+The gateway probes each app about once a second with a 700 ms timeout. One failed probe removes the app. Two consecutive successes readmit it. Three consecutive routing failures also open a two-second circuit. Normal routing resumes after the cooldown if the app is healthy.
+
+**Chaos lab** simulates faults in the application. The network fault rejects a request at the gateway. The probability setting uses a hash of the request key. Database delay affects writes, while Redis bypass sends reads to PostgreSQL. Worker pauses and capacity limits expire on the experiment row. Reduced capacity leaves one consumer connected.
+
+### Reading recovery times
+
+| Field | Measurement |
+| --- | --- |
+| `Recovery` | Time between scheduled expiry and actual fault removal. Early removal gives zero. |
+| `RecoveryMS` | Time from fault removal until the affected app answers a new request successfully. A request already in flight cannot qualify. |
+
+Check `FaultCleared`, `RecoveryStarted`, `RecoveryNode` and `RecoveryCode` in the report. A healthy probe alone cannot establish the second measurement. It stays unavailable for faults without an app target or when the run ends before a qualifying response.
+
+## Storage and recovery
+
+One gateway owns a lab schema. A dedicated PostgreSQL connection holds an advisory lock. A second gateway using that schema refuses to start. The owner checks its connection every two seconds and stops if the session is lost.
+
+| Event | What happens to the report |
+| --- | --- |
+| Emergency stop | New traffic stops. Accepted orders can still finish. |
+| Gateway restart | The gateway marks an abandoned run `interrupted`, clears worker faults and recomputes inventory and queue counts from SQL. The rest of the batch stays `ready`. |
+| Missing checkpoint | The gateway uses the creation timestamp and starts the recovered HTTP counters at zero. |
+| Late order completion | Every two seconds the gateway checks stopped, failed and interrupted reports with pending orders. It commits a revised report and a new replay frame together, then publishes the new frame. |
+
+Late updates preserve the original state, stop reason, elapsed time and HTTP counters. The [recovery code](../backend/recovery.go) locks the report row during each update. It cannot recover HTTP observations made after the last checkpoint.
+
+`RACELAB_HISTORY_LIMIT=0` keeps all history. A positive limit keeps that many recent settled batches. Startup and the end of each workload trigger cleanup. Warm-ups and repetitions belong to the same batch. A ready or active run, an unconfirmed publish, a pending delivery or an outstanding report update protects the whole batch.
+
+## Live workspace
+
+The [map](design/studio/topology.png) and 3D view share the WebSocket stream. A server's rate is the change in request count divided by the time between samples. A short outage can fall between snapshots. In 3D, drag to orbit, scroll to zoom and select a label to inspect a service. The dots represent a sample of the traffic. On [mobile](design/studio/mobile.png), select a server and choose **Inspect**.
+
+The [request log](design/studio/requests.png) follows the replay cursor. **Performance** keeps the last recorded totals visible. **Export** downloads the retained frames and final snapshot as JSON. **History** offers separate JSON, CSV and Markdown reports.
+
+The gateway records about two snapshots per second and keeps the latest 600 per experiment. The live log holds 64 events. Intermediate frames keep up to 12 events and the final report keeps up to 64. Multiple readers share exact latency percentiles until a new sample arrives. The [snapshot code](../backend/snapshots.go) sorts a private copy outside the run lock.
+
+## Benchmarks
+
+Use Node.js 24.13 or newer. The [runner](../benchmarks/run.mjs) sends traffic to the local gateway on port 8080. Start one workload at a time.
+
+| Command after `node benchmarks/run.mjs` | Measured work per variant |
+| --- | --- |
+| No flags | Naive and atomic, three runs of 1,000 attempts at a target of 1,000 req/s |
+| `--queue` | Same workload, atomic and queued reservations |
+| `--concert` | Atomic, one run of 100,000 attempts at a target of 3,000 req/s |
+| `--concert --pair` | Concert workload for both naive and atomic |
+
+The CLI caps concurrency at 32 or the server limit, whichever is lower. The default seed is 42. A seed controls the mix of requests. It cannot fix the order in which transactions acquire locks.
+
+Use `--repeat=4 --warmup=2 --seed=42` for four trials after a two-second warm-up per variant. Repetitions range from 1 to 10 and warm-ups from 0 to 60 seconds. The default warm-up is one second for short runs and zero for concert runs. Each warm-up has separate inventory and a fresh catalog key.
+
+The CLI requests `POST /api/v1/benchmarks?order=balanced`. It alternates AB and BA, so an even number of repetitions puts each variant first equally often. The UI keeps the submitted order. **Basic vs resilient** changes the number of apps, booking strategy and cache together. Use a single-variable pair to isolate one of those effects.
+
+### Reading the files
+
+Each batch gets a new JSON file and a `.summary.json` file. The summary includes the workload, client environment, Git revision and working tree status when available. It reports sample count, mean, population standard deviation, median, P95 and P99 across finished trials. A summary's P95 of per-run P95s differs from a percentile over pooled requests.
+
+- Gateway latency starts at routing and ends when the app response has been read. Nearest-rank percentiles include failed dispatches. Requests rejected before admission have no dispatch sample.
+- HTTP error rate divides routing and HTTP errors by completed attempts. A sold-out response counts as a business rejection.
+- Queued latency measures HTTP admission. `QueueMS` averages the time from admission to completion for processed orders. Overall throughput includes the time to drain the queue.
+- App SQL counts exclude transaction control, monitoring and publisher bookkeeping. The worker counts its own reservation queries.
+
+A partial run retains its observations and allows the next trial to start. Only finished trials count toward the summary. Warm-ups are excluded. A failed, stopped or interrupted run ends the comparison. Incomplete batches exit with a nonzero code and write `.incomplete.json` and `.incomplete.summary.json`. Ctrl+C requests a stop for the current experiment.
+
+The [polling deadline](../benchmarks/client.mjs) includes the configured duration, request timeout and 15 seconds for startup and persistence. Queue runs get another 35 seconds. A read can retry twice. The client sends each POST once.
+
+## Observability
+
+```sh
+OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose --profile full up --build
+```
+
+The full profile adds [Prometheus](http://127.0.0.1:9090), [Grafana](http://127.0.0.1:3001/d/race) and [Jaeger](http://127.0.0.1:16686). The SDK samples 10% of root traces and carries the sampling decision through HTTP and the outbox. Look up a sampled trace ID in Jaeger. The local waterfall includes nested work, so adding the bars together double-counts time. Clock skew can also shift spans across hosts.
+
+Windows and Linux processes sample CPU and resident memory about once a second. One busy logical core reads 100%. The gateway gets app readings from probes and worker readings from heartbeats. Roles in the same process share one reading. Prometheus exports `racelab_process_cpu_percent` and `racelab_process_resident_bytes`. Replay shows the recorded samples. Older recordings may show N/A.
 
 ## Kubernetes
 
-The manifest uses ClusterIP services, local image tags, single-replica deployments and two persistent claims. Build `racelab-backend:local` from backend and `racelab-web:local` from apps/web, then load the images into a disposable local cluster with a default storage class. In the same namespace prepare a Secret called racelab containing pg-password, mq-password, database-url and amqp-url. The two URLs must use service names db and rabbit and matching credentials for lab. Apply infrastructure/kubernetes/lab.yaml only in the intended local context and port-forward service/gateway 8080:8080. No Kubernetes deployment was made during verification. The manifest is a development configuration without production network policies, TLS, high availability or secret rotation.
+The [local manifest](../infrastructure/kubernetes/lab.yaml) uses one replica per deployment, ClusterIP services and two persistent claims. It has not been exercised on a cluster.
+
+Build `racelab-backend:local` from `backend/` and `racelab-web:local` from `apps/web/`. Load them into a disposable local cluster with a default storage class. Create a Secret named `racelab` in the same namespace with `pg-password`, `mq-password`, `database-url` and `amqp-url`. The connection URLs use the `db` and `rabbit` service names. Apply the manifest in that namespace and forward `service/gateway` to port 8080. The manifest omits TLS, secret rotation, network policies and high availability.

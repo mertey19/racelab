@@ -284,7 +284,7 @@ export default function Workspace(props: Props) {
         {props.notice && <div className="desk-notice">{props.notice}</div>}
         {!run.ID && (
           <div className="empty-run">
-            <span>Run a ticket experiment to see traffic and inventory.</span>
+            <span>Start a run to see requests and remaining seats.</span>
             <button
               className="primary"
               disabled={props.busy}

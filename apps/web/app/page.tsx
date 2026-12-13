@@ -561,8 +561,8 @@ function Laboratory() {
               {page === 2 && (
                 <>
                   <p>
-                    Set the routing policy and traffic limits for your next run.
-                    Presets use their own settings.
+                    Start a run with the settings below, or pick a preset to run
+                    it with its own settings.
                   </p>
                   {form}
                   <div className="row">
@@ -573,10 +573,8 @@ function Laboratory() {
                     </button>
                   </div>
                   <h3 className="shelf">
-                    Built-in experiments{" "}
-                    <small>
-                      {presets.length} presets · comparisons run sequentially
-                    </small>
+                    Presets{" "}
+                    <small>{presets.length} scenarios · A runs before B</small>
                   </h3>
                   <div className="presets">
                     {presets.map(([name, desc, props, mode], i) => (
@@ -609,9 +607,9 @@ function Laboratory() {
                 <>
                   <h3>The last seat</h3>
                   <p>
-                    Two real PostgreSQL reads rendezvous before either write.
-                    Both stale writes then commit in sequence. This bypasses
-                    HTTP timing.
+                    Both buyers read one seat left. The test pauses them there,
+                    then lets A book first. B still writes zero and gets a
+                    booking too. This test runs directly against PostgreSQL.
                   </p>
                   <div className="row">
                     <button
@@ -657,8 +655,9 @@ function Laboratory() {
               {page === 4 && (
                 <>
                   <p>
-                    Change routing for the next run. Three transport failures
-                    open the instance circuit for two seconds.
+                    Choose how the next run routes requests. After three
+                    consecutive failures, the gateway skips that server for two
+                    seconds.
                   </p>
                   {form}
                   <h3>Current pool</h3>
@@ -684,10 +683,9 @@ function Laboratory() {
               {page === 5 && (
                 <>
                   <p>
-                    Faults are simulated inside RaceLab. They expire
-                    automatically. The target applies to app and network faults.
-                    Database delay affects writes. Worker controls affect queued
-                    reservations.
+                    The target selects the app for server and network faults.
+                    Database delay slows writes. Worker faults apply to queued
+                    orders. All faults expire automatically.
                   </p>
                   <ExperimentForm c={c} limit={256} set={configure} chaos />
                   <div className="row">
@@ -722,8 +720,8 @@ function Laboratory() {
                     {!active && experimentButton}
                   </div>
                   <p>
-                    Start a run to schedule the selected fault, or inject it
-                    into an active run.
+                    Start an experiment to use the schedule. During a run,
+                    choose Inject now to skip the wait.
                   </p>
                   <Metrics f={f} />
                 </>
@@ -733,9 +731,9 @@ function Laboratory() {
                   {page === 6 && (
                     <>
                       <p>
-                        Same seed and workload limits. A and B run in order. The
-                        basic and resilient pair changes several variables at
-                        once.
+                        A runs first, then B gets fresh stock and the same seed.
+                        Basic vs resilient changes the app count, cache and
+                        booking method together.
                       </p>
                       <select
                         aria-label="Comparison"
@@ -768,7 +766,8 @@ function Laboratory() {
                   )}
                   <details>
                     <summary>
-                      Workload · {c.Repeat} repetition(s) · {c.Warmup}s warm-up
+                      Workload · {c.Repeat} {c.Repeat === 1 ? "run" : "runs"} ·{" "}
+                      {c.Warmup}s warm-up
                     </summary>
                     {form}
                   </details>
@@ -786,8 +785,8 @@ function Laboratory() {
               {page === 7 && (
                 <>
                   <p>
-                    Choose a sampled request to inspect gateway and application
-                    timing. Times include nested work.
+                    Select a request to see where it spent time. Each span
+                    includes the work nested inside it.
                   </p>
                   <Console f={f} trace />
                 </>
@@ -807,32 +806,31 @@ function Laboratory() {
               )}
               {page === 10 && (
                 <>
-                  <h3>Run a controlled race</h3>
+                  <h3>Why did one seat sell twice?</h3>
                   <p>
-                    Open Race conditions and run the barrier. Read the SQL
-                    events from oldest to newest. Compare inventory against the
-                    number of committed sales.
+                    In Race conditions, choose Run deterministic race. Read the
+                    SQL log from the start. Both buyers see the same seat before
+                    either one books it. Check Confirmed against the initial
+                    stock to spot the extra sale.
                   </p>
-                  <h3>Read the topology</h3>
+                  <h3>Follow a request</h3>
                   <p>
-                    Drag to orbit, scroll to zoom and select a label for
-                    details. Links describe logical routes. Particles sample
-                    recent operations. Queue depth counts outstanding outbox
-                    work, including unacknowledged processing.
+                    Select a service to see its traffic. In 3D, drag to orbit
+                    and scroll to zoom. The moving dots show a sample of recent
+                    requests. Queue depth includes orders still being processed.
                   </p>
-                  <h3>Interpret measurements</h3>
+                  <h3>Check the outcome</h3>
                   <p>
-                    Latency is measured from routing to response at the gateway.
-                    Sold-out responses are business rejections. Timeouts count
-                    as technical errors. A timed-out write can still commit.
-                    Compare against the SQL audit. Current throughput uses the
-                    latest interval, completed runs show the overall rate.
+                    A sold-out response counts as a rejection. A timeout counts
+                    as an error, even if the write later commits. Check the
+                    database totals in the report before retrying a booking.
                   </p>
-                  <h3>Replay and tracing</h3>
+                  <h3>Replay a run</h3>
                   <p>
-                    History holds the measured reports and snapshot timeline.
-                    Trace IDs correlate requests with the optional Jaeger
-                    profile. See README for setup and limits.
+                    Open a run in History and choose Replay. Moving the playhead
+                    changes the request log while Performance keeps the final
+                    totals. With tracing enabled, use the trace ID to find the
+                    request in Jaeger.
                   </p>
                 </>
               )}

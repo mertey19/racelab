@@ -3,7 +3,7 @@
   "info": {
     "title": "RaceLab",
     "version": "1.0.0",
-    "description": "Loopback laboratory. GET /health for complete config defaults. WebSocket paths /ws/v1/metrics and /ws/v1/events emit Frame and Event[] every 500 ms."
+    "description": "Start with GET /health to read the default experiment settings. The gateway sends a frame on /ws/v1/metrics and a list of recent events on /ws/v1/events every 500 ms."
   },
   "servers": [
     {
@@ -211,7 +211,7 @@
         }
       },
       "post": {
-        "summary": "Create fresh stock and a ready experiment",
+        "summary": "Create an experiment with its own inventory",
         "parameters": [],
         "responses": {
           "201": {
@@ -302,7 +302,7 @@
         }
       },
       "post": {
-        "summary": "Run one or two complete configurations sequentially using /health Defaults",
+        "summary": "Run one configuration or compare two in sequence",
         "parameters": [
           {
             "name": "order",
@@ -414,7 +414,7 @@
     },
     "/experiments/{id}": {
       "get": {
-        "summary": "Inspect experiment",
+        "summary": "Get an experiment by ID",
         "parameters": [
           {
             "name": "id",
@@ -456,7 +456,7 @@
     },
     "/experiments/{id}/results": {
       "get": {
-        "summary": "Inspect results",
+        "summary": "Get the latest report",
         "parameters": [
           {
             "name": "id",
@@ -498,7 +498,7 @@
     },
     "/experiments/{id}/events": {
       "get": {
-        "summary": "Inspect events",
+        "summary": "List recent events",
         "parameters": [
           {
             "name": "id",
@@ -543,7 +543,7 @@
     },
     "/experiments/{id}/replay": {
       "get": {
-        "summary": "Inspect replay",
+        "summary": "Read saved frames in replay order",
         "parameters": [
           {
             "name": "id",
@@ -588,7 +588,7 @@
     },
     "/experiments/{id}/start": {
       "post": {
-        "summary": "start workload",
+        "summary": "Start a ready experiment",
         "parameters": [
           {
             "name": "id",
@@ -635,7 +635,7 @@
     },
     "/experiments/{id}/stop": {
       "post": {
-        "summary": "stop workload",
+        "summary": "Stop new traffic for an experiment",
         "parameters": [
           {
             "name": "id",
@@ -682,7 +682,7 @@
     },
     "/experiments/{id}/reset": {
       "post": {
-        "summary": "Clone with a new ID",
+        "summary": "Copy the settings into a new experiment",
         "parameters": [
           {
             "name": "id",
@@ -729,7 +729,7 @@
     },
     "/reservations": {
       "post": {
-        "summary": "Apply a request to the active run",
+        "summary": "Read the catalog or request a reservation",
         "parameters": [],
         "responses": {
           "200": {
@@ -797,7 +797,7 @@
         }
       },
       "get": {
-        "summary": "Committed sales",
+        "summary": "List confirmed reservations",
         "parameters": [
           {
             "name": "offset",
@@ -861,7 +861,7 @@
     },
     "/workers": {
       "get": {
-        "summary": "Outbox results",
+        "summary": "List queued orders and their outcomes",
         "parameters": [
           {
             "name": "offset",
@@ -971,7 +971,7 @@
     },
     "/chaos/recover": {
       "post": {
-        "summary": "Remove current injection",
+        "summary": "Clear the active fault",
         "parameters": [],
         "responses": {
           "200": {
@@ -1004,7 +1004,7 @@
     },
     "/traces": {
       "get": {
-        "summary": "Bounded recent trace sample",
+        "summary": "Get recent request traces",
         "parameters": [],
         "responses": {
           "200": {

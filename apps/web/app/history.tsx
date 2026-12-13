@@ -84,8 +84,8 @@ export function HistoryPanel({
   return (
     <>
       <p>
-        Open a run for measurements and exports. Replay uses the most recent 600
-        snapshots with up to 12 recent events per intermediate frame.
+        Open a run to replay its last 600 snapshots or download the results.
+        Each intermediate snapshot keeps up to 12 events.
       </p>
       {!entries.length && <p>No saved runs on this page.</p>}
       {entries.map((r) => (

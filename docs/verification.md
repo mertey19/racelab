@@ -1,19 +1,99 @@
-# Local verification record
+# Tests and measurements
 
-Test date 2026-12-13 in Europe/Istanbul. All workload figures come from local measurements.
+[Run the tests](#running-the-tests) · [Ticket sales](#ticket-sales) · [Queue latency](#queue-latency) · [Snapshot cost](#snapshot-cost) · [Browser tests](#browser-tests)
 
-## Local regression pass
+## Running the tests
 
-The review used a working tree based on `7715956` with local modifications, Go 1.25.7, Node.js 24.18.0, PostgreSQL 18.4, Redis and RabbitMQ on Windows amd64. The gateway, three app processes, worker and production Next.js server used separate loopback ports so the existing development stack could continue running. A temporary Go build overlay and local copies of the drivers changed only the loopback ports. The five original benchmark files were kept separate.
+Set `TEST_DATABASE_URL` and `TEST_REDIS_ADDR` to dedicated test services. Go skips the corresponding database and cache tests when those variables are missing. The Testcontainers module needs Docker and Go 1.26. Start the [local stack](../README.md#reproduce-the-race) before running Playwright.
 
-- Killing the gateway mid-comparison left A interrupted and B ready. The real CLI saved the interrupted checkpoint and returned exit code 1 without polling B indefinitely.
-- Killing the worker with paused deliveries, stopping the run during drain and restarting the worker settled all 16 accepted orders. A gateway restart with eight pending orders also settled all eight. Both cases ended with four confirmations against four seats and zero duplicate rows. History and the last replay frame matched the report. The terminal states remained stopped and interrupted, respectively.
-- Nine fault scenarios and a sequential comparison passed. The capacity case used 600 requests. The other faults used 300 each. For five targeted faults the tests checked a 2xx response on the affected instance from a request started after fault removal.
-- The browser suite passed all ten tests against the production bundle. The viewport audit covered widths from 390 to 1920 pixels. Both Compose configurations validated. Docker Engine was unavailable on this Windows machine, so the local Compose startup and Testcontainers run failed. See the [Linux workflow history](https://github.com/mertey19/racelab/actions/workflows/ci.yml) for hosted results.
+```sh
+node --test tests/node/*.test.mjs
+cd backend
+go test ./...
+go test -race ./...
+go vet ./...
+go test -coverprofile=coverage.out ./...
+go tool cover -func=coverage.out
+cd ../tests/integration
+go test -v ./...
+cd ../../apps/web
+pnpm install --frozen-lockfile
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm exec playwright install chromium --only-shell
+pnpm exec playwright test
+```
 
-### Snapshot cost
+Run workload suites one at a time. They share the gateway's active experiment slot.
 
-Reproduce from `backend` with `go test -run '^$' -bench BenchmarkFrame -benchmem -benchtime=25x -count=5 ./...`. The table uses the median of five trials on an AMD Ryzen 7 7435HS. Each trial starts with 100,000 seeded latency samples distributed across three app instances and 64 recent events. The fresh case adds one sample per instance per iteration. JSON encoding uses a previously captured frame.
+```sh
+# From the repository root, with the stack running
+node tests/integration/scenarios.mjs
+k6 run tests/load/orders.js
+k6 run tests/load/read.js
+```
+
+The [CI workflow](../.github/workflows/ci.yml) also kills and restarts individual services. It owns a disposable Compose stack. The [restart driver](../tests/integration/restart.mjs) checks the saved report against History and the last replay frame.
+
+### Restart tests
+
+| Interruption | Expected result |
+| --- | --- |
+| Gateway exits during A in a comparison | A becomes `interrupted`, B stays `ready`. The CLI saves the checkpoint and exits with code 1. |
+| Worker exits and the operator stops the run during drain | After the worker returns, all 16 accepted orders settle. The report still says `stopped`. |
+| Gateway exits with eight pending orders | All eight settle. The report still says `interrupted`. |
+
+Both queue tests start with four seats. Each finished with four bookings and no duplicate rows. The fault suite covered nine scenarios, with 600 requests for reduced worker capacity and 300 for each other fault. For the five faults targeting an app, the test checked for a 2xx response from a request that started on that app after the fault cleared.
+
+The [Linux run for e4aa258](https://github.com/mertey19/racelab/actions/runs/49086617316) passed the Go race detector, Testcontainers, Compose startup, 28 Node tests, 22 Vitest tests and 10 Playwright tests. Docker Engine was unavailable on the Windows host, so the local restart tests used separate native processes.
+
+## Ticket sales
+
+On 13 December 2026, the Windows test machine ran Go 1.25.7, Node.js 24.18.0 and PostgreSQL 18.4 on a Ryzen 7 7435HS with 16 logical CPUs. The gateway, three apps and worker ran in separate processes. The local build used changes on top of `7715956` and a port override to keep the test stack isolated.
+
+The [archived comparison](../benchmarks/d7c4895e-9e94-4837-9d23-8bf5e20c1015.json) produced 25 naive bookings for ten seats. A later run of `node benchmarks/run.mjs --concert --pair` produced 102. Both atomic runs booked exactly ten. Each variant used seed 42, 100,000 total attempts, a target of 3,000 req/s and at most 32 requests in flight.
+
+The table shows the later run. The seed fixes the request mix, but the order in which buyers read and write stock can change on every run.
+
+| Path | Confirmed | Oversold | HTTP errors | Throughput (req/s) | P50 / P95 / P99 (ms) | App SQL commands |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| Naive | 102 | 92 | 0 | 2,994.34 | 0.539 / 1.068 / 1.983 | 100,204 |
+| Atomic | 10 | 0 | 0 | 2,992.02 | 0.567 / 1.175 / 2.255 | 200,000 |
+
+An earlier [single-process atomic run](../benchmarks/ac669a3a-ec54-4cb8-b83e-3dff88cafd2c.json) completed 100,000 attempts in 39.752 s at 2,515.61 req/s. P95 was 9.813 ms. There were 10 bookings, 99,990 rejections and no overselling. The gateway, apps and worker shared a connection pool in that run.
+
+### Short comparisons
+
+Each row summarizes three measured runs. Throughput and P95 show the mean and population standard deviation of the three run-level values. The HTTP error column counts errors across the runs.
+
+| Run | n | Throughput (req/s) | P95 (ms) | Confirmed per run | HTTP errors |
+| --- | ---: | ---: | ---: | --- | ---: |
+| [Shared process, naive](../benchmarks/46e281c0-25e6-49ec-a886-b2dc45638df7.json) | 3 | 990.01 ± 0.23 | 0.60 ± 0.02 | 11, 15, 10 | 0 |
+| Shared process, atomic | 3 | 992.00 ± 1.90 | 1.29 ± 0.21 | 10, 10, 10 | 0 |
+| [Shared process, atomic control](../benchmarks/33acc3e6-4247-45ef-80c4-fd67b5dff597.json) | 3 | 994.34 ± 0.52 | 1.43 ± 0.31 | 10, 10, 10 | 0 |
+| Shared process, queue | 3 | 60.71 ± 6.61 | 52.74 ± 65.35 | 10, 10, 10 | 133 |
+| [Separate processes, atomic](../benchmarks/6bf5eb18-58bf-434f-86bc-4746757750c0.json) | 3 | 988.16 ± 4.46 | 1.42 ± 0.19 | 10, 10, 10 | 0 |
+| Separate processes, queue | 3 | 135.51 ± 5.48 | 11.95 ± 7.90 | 10, 10, 10 | 0 |
+
+All 133 errors occurred in the second shared-process queue run. Some samples showed “no healthy instance”. The logs don't establish why the gateway had no eligible app at that point. Moving to separate processes also changed timing and resource contention. The separate-process queue runs averaged 3,145 ms from admission to completion.
+
+## Queue latency
+
+In another trial, all 1,000 accepted orders completed in 12.71 s including drain. Ten got seats. The average order took 5,960.29 ms from admission to completion. The HTTP P95 for the same run was 1.941 ms because the HTTP request ended as soon as the app stored the order.
+
+To measure the broker separately, a publisher sent five warm-up messages and then 100 persistent messages to a dedicated durable queue. It waited for each confirmation before sending the next message. P50 was 13.710 ms and P95 was 30.438 ms. This probe excluded SQL and consumer work.
+
+## Snapshot cost
+
+Each WebSocket reader needs the same latency percentiles until another request completes. The [snapshot cache](../backend/snapshots.go) reuses those values while still reading live health and counters. Run the benchmark from `backend/`.
+
+```sh
+go test -run '^$' -bench BenchmarkFrame -benchmem -benchtime=25x -count=5 ./...
+```
+
+Each trial starts with 100,000 seeded latency samples across three apps and 64 recent events. The fresh case adds one sample per app on each iteration. The JSON case encodes a frame captured before timing starts. These are medians of five trials.
 
 | Operation | Before | After | Bytes allocated per operation, before → after |
 | --- | ---: | ---: | ---: |
@@ -21,24 +101,22 @@ Reproduce from `backend` with `go test -run '^$' -bench BenchmarkFrame -benchmem
 | Live frame, new samples | 15.404 ms | 14.875 ms | 3,252,739 → 1,638,915 |
 | JSON encoding | 140 µs | 121 µs | 59,675 → 59,675 |
 
-Exact nearest-rank percentiles are unchanged. The payload measured 33,731 bytes in both cases before WebSocket framing. Encoding code was unchanged. The small timing differences in the fresh and encoding cases can include host noise. These measurements isolate frame creation and do not predict HTTP throughput.
+Reusing percentiles saved most of the time on unchanged samples. A fresh frame still needs a full sort. The nearest-rank results and 33,731-byte JSON payload stayed the same. The encoder did not change, so the timing difference there could be noise.
 
-A headless Chromium check on the same completed run used two three-second 3D visits with a return to 2D after each. Skipping repeated terminal frames reduced observed WebGL buffer creations from 3,470 to 2,414. Both sequences released every counted buffer and both contexts. Median draw calls per rendered frame stayed at 242. This was a software-rendered observation on one host.
+## Browser tests
 
-### Fresh workload checks
+The [viewport test](../apps/web/e2e/visual.spec.ts) checks the page width, overlapping labels, WebGL availability and browser errors. Earlier headless samples ranged from 32 to 49 FPS on desktop. The 390 × 844 layout used 2D. These short samples depend on the host and renderer.
 
-A single `--concert --pair` run used seed 42, ten seats per variant, a target of 3,000 req/s, 100,000 total attempts per variant and a concurrency cap of 32. These are separate observations from the archived results.
+The same completed run was opened twice in 3D for three seconds, switching back to 2D after each visit. Skipping duplicate final frames cut WebGL buffer creations from 3,470 to 2,414. Both tests released every counted buffer and both contexts. Median draw calls stayed at 242 per frame.
 
-| Path | Confirmed | Oversold | HTTP errors | Throughput (req/s) | P50 / P95 / P99 (ms) | App SQL commands |
-| --- | ---: | ---: | ---: | ---: | --- | ---: |
-| Naive | 102 | 92 | 0 | 2,994.34 | 0.539 / 1.068 / 1.983 | 100,204 |
-| Atomic | 10 | 0 | 0 | 2,992.02 | 0.567 / 1.175 / 2.255 | 200,000 |
+The [replay test](../apps/web/e2e/workspace.spec.ts) seeks to the first frame of a 500-request run and checks that Performance and JSON still report 500. The [export test](../apps/web/e2e/exports.spec.ts) checks the run ID and confirmation count in JSON, CSV and Markdown against the history API.
 
-A separate 1,000-request queue trial processed 1,000 accepted orders in 12.71 s including drain, with 10 confirmations and no overselling. Mean admission-to-completion time was 5,960.29 ms. A separate probe on a dedicated durable queue measured 100 serial persistent publish confirmations after five warm-ups. P50 was 13.710 ms and P95 was 30.438 ms. The probe excludes SQL work and does not attribute all queue delay to the broker.
+## Earlier runs
 
-## Earlier execution matrix
+[Recorded audits](run-audits.json) cover the fault cases, comparison, demo and worker restart. The [demo samples](demo/samples.json) record roughly one observation per second. The [video](demo/racelab-60.mp4) starts after browser setup. To capture another run, use `node record.mjs` in `apps/web/`.
 
-The original verification below predates the regression pass. Captured samples and archived measurements remain available in the repository.
+<details>
+<summary>Original test environment and results</summary>
 
 | Surface | What was exercised | Observed |
 | --- | --- | --- |
@@ -63,14 +141,6 @@ The original verification below predates the regression pass. Captured samples a
 | Hosted containers | [Initial Linux CI run](https://github.com/mertey19/racelab/actions/runs/49039448510) | Docker Compose, Testcontainers and Playwright passed. Docker Engine was unavailable on the Windows host |
 | Kubernetes | Manifest only | No cluster deployment |
 
-## Browser observations
+The first standalone build needed its static assets in place before startup. At 390 px the event tabs overlapped until the tab row could scroll. In the final viewport samples, Chromium reported 32 FPS at 1920 × 1080, 43 at 1440 × 900, 46 at 1366 × 768, 49 at 1280 × 720 and 44 at 1024 × 768.
 
-The first standalone attempt lacked static assets at server startup. Copying .next/static before launching the server fixed the initial connection screen. The first 390 px capture revealed overlapping event tabs. Keeping each tab at intrinsic width and scrolling the tab row resolved this. A strict locator initially matched both the validation banner and Next.js route announcer. The regression now targets the validation banner explicitly.
-
-The 3D viewport test checked the document width, intersecting topology labels, canvas availability and uncaught browser errors during a real mixed workload. The final short samples were 32 FPS at 1920×1080, 43 at 1440×900, 46 at 1366×768, 49 at 1280×720 and 44 at 1024×768. The 390×844 run used 2D. Headless frame rates varied across repetitions. No sustained 60 FPS claim follows from these readings.
-
-## Reproduction and boundaries
-
-Run the commands in the [README](../README.md) with independent test data. The [recorded audits](run-audits.json) contain nine fault cases, two comparison variants, the recorded demo and the worker interruption case. The [demo sample file](demo/samples.json) records roughly one observation per second. The MP4 trims the initial browser setup from a real Playwright capture. A separate regression test checked that seeking to the first retained frame leaves Performance and the JSON export at the full 500 requests. The browser suite downloaded JSON, CSV and Markdown files and checked the run ID and confirmation count against the history API.
-
-A health probe failure and simulated exclusion can both remove an instance. In a shared-process queue benchmark 133 routed requests failed during one repetition, with samples showing no eligible app. The experiment was retained. Independent-process results cannot establish one root cause because resource contention and timing also changed. No source revision was available in the initially empty repository. The original native benchmark files predate process measurements. New runs report CPU and resident memory in the inspector.
+</details>

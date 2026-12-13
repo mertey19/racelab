@@ -2,8 +2,9 @@ import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import "./style.css";
 export const metadata = {
-  title: "RaceLab · Systems laboratory",
-  description: "Inspect concurrent reservations and infrastructure under load.",
+  title: "RaceLab · Ticket reservations",
+  description:
+    "Run a ticket sale against PostgreSQL and see which requests get a seat.",
 };
 export default function RootLayout({
   children,

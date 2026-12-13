@@ -236,36 +236,36 @@ export const pairs: Record<string, Partial<Config>[]> = {
 };
 export const presets: [string, string, Partial<Config>, string?][] = [
   [
-    "The Last Ticket",
-    "Count committed sales and overselling for one seat.",
+    "The last seat",
+    "Can two buyers book the same seat?",
     { Stock: 1, Total: 100, Rate: 3000 },
     "Naive vs atomic",
   ],
   [
-    "Black Friday",
-    "Watch cache hits and SQL calls during ramp-up.",
+    "Catalog reads",
+    "Compare SQL queries with Redis off and on as traffic grows.",
     { Total: 10000, Pattern: "ramp", Rate: 500, Seconds: 60 },
     "Cache off vs on",
   ],
   [
-    "Concert Ticket Disaster",
-    "Compare confirmations for 100,000 attempts per run.",
+    "Concert ticket sale",
+    "Ten seats, 100,000 requests. How many sales go through?",
     { Total: 100000, Rate: 2500, Seconds: 900 },
     "Naive vs atomic",
   ],
   [
-    "Server Failure",
-    "Observe traffic shift and recovery on app-02.",
+    "Server outage",
+    "Take app-02 offline for six seconds and follow the traffic.",
     { Fault: "offline", Total: 2400 },
   ],
   [
-    "Cache Collapse",
-    "Compare SQL load during cache bypass.",
+    "Redis bypass",
+    "Send catalog reads straight to PostgreSQL for six seconds.",
     { Cache: true, Reads: 95, Fault: "redis", Total: 2000 },
   ],
   [
-    "Queue Overload",
-    "Measure backlog and drain after workers resume.",
+    "Queue backlog",
+    "Pause workers for four seconds, then let them catch up.",
     {
       Method: "queue",
       Fault: "pause",
@@ -276,25 +276,25 @@ export const presets: [string, string, Partial<Config>, string?][] = [
     },
   ],
   [
-    "The Slow Server",
-    "Compare tail latency while one server stalls.",
+    "Slow server",
+    "Add 400 ms to app-02 and compare P95 across routing policies.",
     { Fault: "latency", Total: 1800, Delay: 400 },
     "Round robin vs least connections",
   ],
   [
-    "Duplicate Payment",
-    "Repeat one synthetic key and inspect committed sales.",
+    "Repeated booking",
+    "Send the same booking key 100 times and count the sales.",
     { Duplicate: true, Total: 100 },
   ],
   [
-    "Database Contention",
-    "Count version conflicts and retries.",
+    "Row contention",
+    "Compare version checks with a row lock on the same inventory.",
     { Rate: 2000, Stock: 400 },
     "Optimistic vs pessimistic",
   ],
   [
-    "Cascading Failure",
-    "Inspect timeout errors and circuit recovery.",
+    "Dependency timeout",
+    "Give a 1.5 s dependency call a 400 ms deadline.",
     { Fault: "downstream", Delay: 1500, Timeout: 400, Total: 2000 },
   ],
 ];

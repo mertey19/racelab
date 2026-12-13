@@ -57,17 +57,17 @@
   </footer>
   <script>
     const shots = [
-      ["workspace","Ana ekran","İsteklerin üç sunucuya dağılımı ve seçilen app-02 sunucusunun yanıt süreleri."],
-      ["video","▶ Ekran kaydı","app-02 devre dışı kalınca yük diğer iki sunucuya dağılıyor. Sekiz saniye sonra sunucu yeniden trafik alıyor."],
-      ["topology","Sunum","Sunum modunda 3D harita genişliyor. Hareketli noktalar gerçek trafikten alınan örnekleri gösteriyor."],
-      ["failover","Arıza","Kontrollü kesinti sırasında app-02 kırmızı görünüyor. İstekler app-01 ve app-03 üzerinden geçiyor."],
-      ["recovery","Toparlanma","app-02 yeniden istek almaya başladı. Üç sunucu da çalışıyor."],
-      ["experiments","Deney ayarları","Mimariyi, trafik düzenini ve çalışma sınırlarını aynı ekranda ayarlayabilirsin."],
-      ["mobile","Mobil","Dar ekranda akış yukarıdan aşağıya ilerliyor. Telefon görünümü 390 × 844 piksel."],
-      ["mobile-inspector","Mobil detay","Seçilen sunucunun istekleri, gecikme değerleri ve iş yükündeki payı."],
-      ["light","Açık tema","Açık renkli haritada seçili sunucunun etiketi koyu mavi."],
+      ["workspace","Ana ekran","Harita üç sunucunun aldığı istekleri, sağdaki panel app-02’nin yanıt sürelerini gösteriyor."],
+      ["video","▶ Ekran kaydı","app-02 sekiz saniye kapalı kalıyor. Bu sırada istekleri diğer iki sunucu karşılıyor."],
+      ["topology","Sunum","Hareketli noktalar, isteklerin hangi yolu izlediğini birkaç örnek üzerinden gösteriyor."],
+      ["failover","Arıza","app-02 devre dışı. Yeni istekler app-01 ve app-03’e gidiyor."],
+      ["recovery","Toparlanma","app-02 tekrar istek alıyor ve yük üç sunucuya dağılıyor."],
+      ["experiments","Deney ayarları","Rezervasyon yöntemi, istek hızı ve eşzamanlı istek sınırı buradan seçiliyor."],
+      ["mobile","Mobil","390 × 844 pikselde harita, isteklerin yolunu yukarıdan aşağıya gösteriyor."],
+      ["mobile-inspector","Mobil detay","Seçili sunucunun yanıt süreleri ve toplam trafikteki payı."],
+      ["light","Açık tema","Koyu mavi etiket, hangi sunucunun ayrıntılarına baktığını gösteriyor."],
       ["compact","Dizüstü","1280 × 720 pikselde harita, olaylar ve sunucu bilgileri birlikte görünüyor."],
-      ["finished","Sonuç","Deney bittiğinde son ölçümler ve işlem geçmişi inceleme için ekranda kalıyor."]
+      ["finished","Sonuç","Deney sona erdi. Son ölçümleri ve olay kayıtlarını aynı ekranda görebilirsin."]
     ];
     const nav=document.querySelector("nav"), link=document.querySelector("main a"), img=document.querySelector("img"), video=document.querySelector("video");
     const select=document.querySelector("select");
