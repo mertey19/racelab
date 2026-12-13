@@ -74,13 +74,6 @@ func serve() error {
 			return err
 		}
 		wg.Go(func() { guardController(ctx, owner, stop) })
-		wg.Go(func() {
-			for wait(ctx, 5*time.Second) == nil {
-				if err := settleInterrupted(ctx, p); err != nil && ctx.Err() == nil {
-					report(err)
-				}
-			}
-		})
 	}
 	defer wg.Wait()
 	defer stop()
@@ -154,6 +147,16 @@ func serve() error {
 		g.keep = keep
 		g.prune()
 		wg.Go(g.check)
+		wg.Go(func() {
+			for ctx.Err() == nil {
+				if err := g.settlePending(ctx); err != nil && ctx.Err() == nil {
+					report(err)
+				}
+				if wait(ctx, 2*time.Second) != nil {
+					return
+				}
+			}
+		})
 		target, _ := url.Parse(web)
 		proxy := httputil.NewSingleHostReverseProxy(target)
 		router := g.routes()

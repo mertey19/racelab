@@ -114,7 +114,7 @@ func TestRecoveryAndLateSettlement(t *testing.T) {
 	}
 	mustExec(t, db, "update outbox set outcome='confirmed',finished=now(),sent=true where id='late'")
 	for range 2 {
-		if err := settleInterrupted(ctx, db); err != nil {
+		if err := (&gateway{db: db}).settlePending(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}

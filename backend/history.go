@@ -33,7 +33,7 @@ func pruneHistory(ctx context.Context, p *pgxpool.Pool, keep int) error {
               coalesce('group:' || nullif(config->>'Group',''), 'run:' || id) as batch,
               state in ('finished','partial','stopped','interrupted','failed')
                 and result is not null
-                and not(state='interrupted' and (result->>'Pending')::int>0)
+                and coalesce((result->>'Pending')::int,0)=0
                 and not exists(select 1 from outbox o where o.id=e.id
                                and (o.outcome is null or not o.sent)) as settled
            from experiments e

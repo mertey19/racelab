@@ -117,27 +117,56 @@ func refreshAudit(ctx context.Context, tx pgx.Tx, f *Frame) error {
 	return nil
 }
 
-// An interrupted run can still have accepted orders. Append one final audit
-// once consumers finish. This does not restart the generator or repeat sales.
-func settleInterrupted(ctx context.Context, p *pgxpool.Pool) error {
-	return pgx.BeginFunc(ctx, p, func(tx pgx.Tx) error {
-		var f Frame
-		err := tx.QueryRow(ctx, `select result from experiments e
-          where state='interrupted' and (result->>'Pending')::int>0
-          and not exists(select 1 from outbox where id=e.id and outcome is null)
-          order by created limit 1 for update`).Scan(&f)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
+// Workers can commit accepted orders after the generator has stopped.
+// Row locks serialize refreshes with pruning and concurrent reconciliation.
+func (g *gateway) settlePending(ctx context.Context) error {
+	rows, err := g.db.Query(ctx, `select id from experiments
+       where state in ('stopped','failed','interrupted') and (result->>'Pending')::int>0`)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		var updated *Frame
+		err = pgx.BeginFunc(ctx, g.db, func(tx pgx.Tx) error {
+			var f Frame
+			err := tx.QueryRow(ctx, `select result from experiments
+              where id=$1 and state in ('stopped','failed','interrupted')
+              and (result->>'Pending')::int>0 for update`, id).Scan(&f)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			previous := f.Audit
+			if err := refreshAudit(ctx, tx, &f); err != nil {
+				return err
+			}
+			if f.Audit == previous {
+				return nil
+			}
+			f.Seq++
+			message := "Updated accepted order counts"
+			if f.Pending == 0 {
+				message = "All accepted orders settled"
+			}
+			f.Events = append(f.Events, Event{Kind: "audit", At: time.Now(), Message: message})
+			f.Events = f.Events[max(0, len(f.Events)-64):]
+			updated = &f
+			return saveFrame(ctx, tx, f, true)
+		})
 		if err != nil {
 			return err
 		}
-		if err := refreshAudit(ctx, tx, &f); err != nil {
-			return err
+		if updated != nil {
+			if x := g.current(); x != nil && x.ID == id {
+				x.publish(updated)
+			}
 		}
-		f.Seq++
-		f.Events = append(f.Events, Event{Kind: "audit", At: time.Now(), Message: "Accepted orders settled after restart"})
-		f.Events = f.Events[max(0, len(f.Events)-64):]
-		return saveFrame(ctx, tx, f, true)
-	})
+	}
+	return nil
 }
