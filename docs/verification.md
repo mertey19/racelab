@@ -1,8 +1,44 @@
 # Local verification record
 
-Test date 2026-12-13 in Europe/Istanbul. All workload figures come from local measurements. Captured samples and unaggregated results are checked in separately from the implementation.
+Test date 2026-12-13 in Europe/Istanbul. All workload figures come from local measurements.
 
-## Execution matrix
+## Local regression pass
+
+The review used a working tree based on `7715956` with local modifications, Go 1.25.7, Node.js 24.18.0, PostgreSQL 18.4, Redis and RabbitMQ on Windows amd64. The gateway, three app processes, worker and production Next.js server used separate loopback ports so the existing development stack could continue running. A temporary Go build overlay and local copies of the drivers changed only the loopback ports. The five original benchmark files were kept separate.
+
+- Killing the gateway mid-comparison left A interrupted and B ready. The real CLI saved the interrupted checkpoint and returned exit code 1 without polling B indefinitely.
+- Killing the worker with paused deliveries, stopping the run during drain and restarting the worker settled all 16 accepted orders. A gateway restart with eight pending orders also settled all eight. Both cases ended with four confirmations against four seats and zero duplicate rows. History and the last replay frame matched the report. The terminal states remained stopped and interrupted, respectively.
+- Nine fault scenarios and a sequential comparison passed. The capacity case used 600 requests. The other faults used 300 each. For five targeted faults the tests checked a 2xx response on the affected instance from a request started after fault removal.
+- The browser suite passed all ten tests against the production bundle. The viewport audit covered widths from 390 to 1920 pixels. Both Compose configurations validated. Docker Engine was unavailable on this Windows machine, so the local Compose startup and Testcontainers run failed. See the [Linux workflow history](https://github.com/mertey19/racelab/actions/workflows/ci.yml) for hosted results.
+
+### Snapshot cost
+
+Reproduce from `backend` with `go test -run '^$' -bench BenchmarkFrame -benchmem -benchtime=25x -count=5 ./...`. The table uses the median of five trials on an AMD Ryzen 7 7435HS. Each trial starts with 100,000 seeded latency samples distributed across three app instances and 64 recent events. The fresh case adds one sample per instance per iteration. JSON encoding uses a previously captured frame.
+
+| Operation | Before | After | Bytes allocated per operation, before → after |
+| --- | ---: | ---: | ---: |
+| Repeated live frame, same samples | 15.233 ms | 3.296 µs | 3,252,739 → 25,088 |
+| Live frame, new samples | 15.404 ms | 14.875 ms | 3,252,739 → 1,638,915 |
+| JSON encoding | 140 µs | 121 µs | 59,675 → 59,675 |
+
+Exact nearest-rank percentiles are unchanged. The payload measured 33,731 bytes in both cases before WebSocket framing. Encoding code was unchanged. The small timing differences in the fresh and encoding cases can include host noise. These measurements isolate frame creation and do not predict HTTP throughput.
+
+A headless Chromium check on the same completed run used two three-second 3D visits with a return to 2D after each. Skipping repeated terminal frames reduced observed WebGL buffer creations from 3,470 to 2,414. Both sequences released every counted buffer and both contexts. Median draw calls per rendered frame stayed at 242. This was a software-rendered observation on one host.
+
+### Fresh workload checks
+
+A single `--concert --pair` run used seed 42, ten seats per variant, a target of 3,000 req/s, 100,000 total attempts per variant and a concurrency cap of 32. These are separate observations from the archived results.
+
+| Path | Confirmed | Oversold | HTTP errors | Throughput (req/s) | P50 / P95 / P99 (ms) | App SQL commands |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| Naive | 102 | 92 | 0 | 2,994.34 | 0.539 / 1.068 / 1.983 | 100,204 |
+| Atomic | 10 | 0 | 0 | 2,992.02 | 0.567 / 1.175 / 2.255 | 200,000 |
+
+A separate 1,000-request queue trial processed 1,000 accepted orders in 12.71 s including drain, with 10 confirmations and no overselling. Mean admission-to-completion time was 5,960.29 ms. A separate probe on a dedicated durable queue measured 100 serial persistent publish confirmations after five warm-ups. P50 was 13.710 ms and P95 was 30.438 ms. The probe excludes SQL work and does not attribute all queue delay to the broker.
+
+## Earlier execution matrix
+
+The original verification below predates the regression pass. Captured samples and archived measurements remain available in the repository.
 
 | Surface | What was exercised | Observed |
 | --- | --- | --- |

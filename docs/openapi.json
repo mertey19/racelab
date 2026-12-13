@@ -303,7 +303,15 @@
       },
       "post": {
         "summary": "Run one or two complete configurations sequentially using /health Defaults",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["balanced"] },
+            "description": "Reverse the measured variants on alternate repetitions. Omit this option to keep the submitted order."
+          }
+        ],
         "responses": {
           "202": {
             "description": "Accepted",
@@ -1417,10 +1425,25 @@
             "type": "number"
           },
           "Recovery": {
-            "type": "number"
+            "type": "number",
+            "description": "Delay in milliseconds between scheduled expiry and fault removal."
           },
+          "RecoveryMS": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "description": "Milliseconds from removal until a successful post-removal request to the affected app completes. Null until measured."
+          },
+          "FaultCleared": { "type": "string", "format": "date-time" },
+          "RecoveryStarted": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the request that established recovery."
+          },
+          "RecoveryNode": { "type": "string" },
+          "RecoveryCode": { "type": "integer", "minimum": 200, "maximum": 299 },
           "QueueMS": {
-            "type": "number"
+            "type": "number",
+            "description": "Mean admission-to-completion time in milliseconds for processed orders. Meaningful only when Processed is positive."
           },
           "Gateway": {
             "$ref": "#/components/schemas/Usage"
