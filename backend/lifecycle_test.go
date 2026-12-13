@@ -20,11 +20,11 @@ func TestStopDuringDrain(t *testing.T) {
 	db := sandboxDB(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	c := defaults()
-	c.Method = "queue"
-	c.Total, c.Stock, c.Instances, c.Target = 1, 1, 1, 0
-	c.External = true
-	if err := create(ctx, db, "drain", c, c.Stock); err != nil {
+	cfg := defaults()
+	cfg.Method = "queue"
+	cfg.Total, cfg.Stock, cfg.Instances, cfg.Target = 1, 1, 1, 0
+	cfg.External = true
+	if err := create(ctx, db, "drain", cfg, cfg.Stock); err != nil {
 		t.Fatal(err)
 	}
 	app := application{db: db, name: "app-01"}
@@ -36,7 +36,7 @@ func TestStopDuringDrain(t *testing.T) {
 	var group sync.WaitGroup
 	for range 8 {
 		group.Go(func() {
-			if g.launch([]string{"drain"}, []Config{c}) == nil {
+			if g.launch([]string{"drain"}, []Config{cfg}) == nil {
 				wins.Add(1)
 			}
 		})
@@ -79,7 +79,7 @@ func TestStopDuringDrain(t *testing.T) {
 		t.Fatal(after.State, after.Audit)
 	}
 	checkReports(t, &g, after)
-	if g.launch([]string{"drain"}, []Config{c}) == nil {
+	if g.launch([]string{"drain"}, []Config{cfg}) == nil {
 		g.wg.Wait()
 		t.Fatal("reclaimed a terminal experiment")
 	}
@@ -115,40 +115,40 @@ func TestCancelledReservationReleasesPool(t *testing.T) {
 	if db.Stat().AcquiredConns() != 0 {
 		t.Fatal("connections still held")
 	}
-	a, err := audit(ctx, db, id)
-	if err != nil || a.Confirmed != 0 || a.Remaining != 2 {
-		t.Fatal(a, err)
+	counts, err := audit(ctx, db, id)
+	if err != nil || counts.Confirmed != 0 || counts.Remaining != 2 {
+		t.Fatal(counts, err)
 	}
-	if o, err := reserve(ctx, db, id, "atomic", "atomic", nil); err != nil || o.Status != "confirmed" {
-		t.Fatal(o, err)
+	if outcome, err := reserve(ctx, db, id, "atomic", "atomic", nil); err != nil || outcome.Status != "confirmed" {
+		t.Fatal(outcome, err)
 	}
 }
 
 func TestRecoveryRequiresTargetSuccess(t *testing.T) {
 	var status atomic.Int32
 	status.Store(200)
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(int(status.Load()))
 		if err := json.NewEncoder(w).Encode(Outcome{Status: "confirmed"}); err != nil {
 			t.Error(err)
 		}
 	}))
-	defer s.Close()
-	g := gateway{urls: []string{s.URL, s.URL}, client: s.Client()}
+	defer server.Close()
+	g := gateway{urls: []string{server.URL, server.URL}, client: server.Client()}
 	cfg := defaults()
 	cfg.Instances = 2
-	x := newRun("recovery", cfg, "test")
-	x.health([3]bool{true, true})
-	x.recovering = 1
-	x.recoveredAt = time.Now()
+	experiment := newRun("recovery", cfg, "test")
+	experiment.health([3]bool{true, true})
+	experiment.recoveryTarget = 1
+	experiment.recoveredAt = time.Now()
 	for i, code := range []int32{200, 503, 200, 200} {
 		status.Store(code)
-		g.dispatch(t.Context(), x, "key", "request", false)
-		if i < 3 && x.RecoveryMS != nil {
+		g.dispatch(t.Context(), experiment, "key", "request", false)
+		if i < 3 && experiment.RecoveryMS != nil {
 			t.Fatal("false recovery", i)
 		}
 	}
-	if x.RecoveryMS == nil || x.RecoveryNode != "app-02" || x.RecoveryCode != 200 || x.RecoveryStarted == nil {
+	if experiment.RecoveryMS == nil || experiment.RecoveryNode != "app-02" || experiment.RecoveryCode != 200 || experiment.RecoveryStarted == nil {
 		t.Fatal("missing successful response")
 	}
 }
@@ -157,9 +157,9 @@ func TestStreamShutdown(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	g := gateway{ctx: ctx}
-	s := httptest.NewServer(g.routes())
-	defer s.Close()
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(s.URL, "http")+"/ws/v1/metrics", nil)
+	server := httptest.NewServer(g.routes())
+	defer server.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/ws/v1/metrics", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,17 +177,17 @@ func TestGatewayShutdownPreservesOrders(t *testing.T) {
 	db := sandboxDB(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	c := defaults()
-	c.External = true
-	c.Method = "queue"
-	c.Stock = 1
-	c.Seconds = 120
+	cfg := defaults()
+	cfg.External = true
+	cfg.Method = "queue"
+	cfg.Stock = 1
+	cfg.Seconds = 120
 	g := gateway{db: db, ctx: ctx, queue: true}
-	id, err := g.prepare(ctx, c)
+	id, err := g.prepare(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := g.launch([]string{id}, []Config{c}); err != nil {
+	if err := g.launch([]string{id}, []Config{cfg}); err != nil {
 		t.Fatal(err)
 	}
 	mustExec(t, db, "insert into outbox(id,token,sent) values($1,'first',true),($1,'last',true)", id)
@@ -199,10 +199,10 @@ func TestGatewayShutdownPreservesOrders(t *testing.T) {
 		t.Fatal("shutdown stalled")
 	case <-done:
 	}
-	if f := g.snapshot(); f.State != "stopped" || f.Pending != 2 {
-		t.Fatal(f.State, f.Audit)
+	if frame := g.snapshot(); frame.State != "stopped" || frame.Pending != 2 {
+		t.Fatal(frame.State, frame.Audit)
 	}
-	if err := g.launch([]string{id}, []Config{c}); err == nil {
+	if err := g.launch([]string{id}, []Config{cfg}); err == nil {
 		t.Fatal("launch after shutdown")
 	}
 	stoppedSeq := g.snapshot().Seq
@@ -220,11 +220,11 @@ func TestGatewayShutdownPreservesOrders(t *testing.T) {
 			})
 		}
 		reconcilers.Wait()
-		f := g.snapshot()
-		if f.State != "stopped" || f.Pending != 1-i || f.Processed != i+1 || f.Confirmed != 1 || f.Rejected != i || f.Seq != stoppedSeq+i+1 {
-			t.Fatal(f.State, f.Audit, f.Seq)
+		frame := g.snapshot()
+		if frame.State != "stopped" || frame.Pending != 1-i || frame.Processed != i+1 || frame.Confirmed != 1 || frame.Rejected != i || frame.Seq != stoppedSeq+i+1 {
+			t.Fatal(frame.State, frame.Audit, frame.Seq)
 		}
-		checkReports(t, &g, f)
+		checkReports(t, &g, frame)
 	}
 }
 
@@ -238,12 +238,12 @@ func TestComparisonOrderAndInventory(t *testing.T) {
 	gatewayServer := httptest.NewServer(g.routes())
 	defer gatewayServer.Close()
 	g.loopback = gatewayServer.URL
-	a := defaults()
-	a.Instances, a.Target, a.Total, a.Stock, a.Repeat, a.Users = 1, 0, 2, 1, 2, 1
-	a.Variant = "A"
-	b := a
-	b.Variant, b.Method = "B", "pessimistic"
-	body, err := json.Marshal([]Config{a, b})
+	variantA := defaults()
+	variantA.Instances, variantA.Target, variantA.Total, variantA.Stock, variantA.Repeat, variantA.Users = 1, 0, 2, 1, 2, 1
+	variantA.Variant = "A"
+	variantB := variantA
+	variantB.Variant, variantB.Method = "B", "pessimistic"
+	body, err := json.Marshal([]Config{variantA, variantB})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,12 +259,12 @@ func TestComparisonOrderAndInventory(t *testing.T) {
 			t.Fatal(w.Code, w.Body.String())
 		}
 		for i, id := range batch.IDs {
-			var f Frame
-			if err := db.QueryRow(t.Context(), "select result from experiments where id=$1", id).Scan(&f); err != nil {
+			var frame Frame
+			if err := db.QueryRow(t.Context(), "select result from experiments where id=$1", id).Scan(&frame); err != nil {
 				t.Fatal(err)
 			}
-			if f.State != "finished" || f.Config.Variant != tc.order[i:i+1] || f.Config.Group != batch.Group || f.Config.Seed != a.Seed || f.Completed != 2 || f.Errors != 0 || f.Confirmed != 1 || f.Remaining != 0 || f.Oversold != 0 {
-				t.Fatalf("trial %d in %s: %s %s, audit %+v", i, tc.order, f.State, f.Config.Variant, f.Audit)
+			if frame.State != "finished" || frame.Config.Variant != tc.order[i:i+1] || frame.Config.Group != batch.Group || frame.Config.Seed != variantA.Seed || frame.Completed != 2 || frame.Errors != 0 || frame.Confirmed != 1 || frame.Remaining != 0 || frame.Oversold != 0 {
+				t.Fatalf("trial %d in %s: %s %s, audit %+v", i, tc.order, frame.State, frame.Config.Variant, frame.Audit)
 			}
 		}
 	}

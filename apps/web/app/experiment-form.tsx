@@ -4,9 +4,9 @@ import { Activity, Network, SlidersHorizontal } from "lucide-react";
 import { type Config, faults, methods, policies } from "./model";
 
 const options = (list: Record<string, string>) =>
-  Object.entries(list).map(([k, v]) => (
-    <option key={k} value={k}>
-      {v}
+  Object.entries(list).map(([value, label]) => (
+    <option key={value} value={value}>
+      {label}
     </option>
   ));
 const parameters = {
@@ -30,19 +30,19 @@ const chaosFields = {
   Probability: "Failure · %",
   FaultAt: "Start after · s",
 };
-type SetConfig = (v: Config) => void;
+type SetConfig = (config: Config) => void;
 export function ExperimentForm({
-  c,
-  set,
+  config,
+  onChange,
   limit,
   chaos = false,
 }: {
-  c: Config;
-  set: SetConfig;
+  config: Config;
+  onChange: SetConfig;
   limit: number;
   chaos?: boolean;
 }) {
-  const part = chaos ? chaosFields : parameters;
+  const fields = chaos ? chaosFields : parameters;
   return (
     <div className={chaos ? "form" : "form configuration"}>
       {chaos ? (
@@ -50,8 +50,10 @@ export function ExperimentForm({
           <label>
             Application-level fault
             <select
-              value={c.Fault}
-              onChange={(e) => set({ ...c, Fault: e.target.value })}
+              value={config.Fault}
+              onChange={(event) =>
+                onChange({ ...config, Fault: event.target.value })
+              }
             >
               <option value="">None</option>
               {options(faults)}
@@ -60,10 +62,12 @@ export function ExperimentForm({
           <label>
             Target
             <select
-              value={c.Target}
-              onChange={(e) => set({ ...c, Target: +e.target.value })}
+              value={config.Target}
+              onChange={(event) =>
+                onChange({ ...config, Target: +event.target.value })
+              }
             >
-              {[0, 1, 2].slice(0, c.Instances).map((i) => (
+              {[0, 1, 2].slice(0, config.Instances).map((i) => (
                 <option value={i} key={i}>
                   app-0{i + 1}
                 </option>
@@ -80,8 +84,10 @@ export function ExperimentForm({
           <label>
             Reservation strategy
             <select
-              value={c.Method}
-              onChange={(e) => set({ ...c, Method: e.target.value })}
+              value={config.Method}
+              onChange={(event) =>
+                onChange({ ...config, Method: event.target.value })
+              }
             >
               {options(methods)}
             </select>
@@ -89,8 +95,10 @@ export function ExperimentForm({
           <label>
             Load balancer
             <select
-              value={c.Policy}
-              onChange={(e) => set({ ...c, Policy: e.target.value })}
+              value={config.Policy}
+              onChange={(event) =>
+                onChange({ ...config, Policy: event.target.value })
+              }
             >
               {options(policies)}
             </select>
@@ -98,12 +106,14 @@ export function ExperimentForm({
           <label>
             Traffic pattern
             <select
-              value={c.Pattern}
-              onChange={(e) => set({ ...c, Pattern: e.target.value })}
+              value={config.Pattern}
+              onChange={(event) =>
+                onChange({ ...config, Pattern: event.target.value })
+              }
             >
               {["constant", "ramp", "spike", "burst", "steps", "sine"].map(
-                (s) => (
-                  <option key={s}>{s}</option>
+                (pattern) => (
+                  <option key={pattern}>{pattern}</option>
                 ),
               )}
             </select>
@@ -113,15 +123,17 @@ export function ExperimentForm({
             <span>
               <input
                 type="checkbox"
-                checked={c.Cache}
-                onChange={(e) => set({ ...c, Cache: e.target.checked })}
+                checked={config.Cache}
+                onChange={(event) =>
+                  onChange({ ...config, Cache: event.target.checked })
+                }
               />
-              {c.Cache ? "Enabled" : "Disabled"}
+              {config.Cache ? "Enabled" : "Disabled"}
             </span>
           </label>
         </>
       )}
-      {Object.entries(part).map(([key, label]) => (
+      {Object.entries(fields).map(([key, label]) => (
         <Fragment key={key}>
           {!chaos && key === "Stock" && (
             <h4>
@@ -140,16 +152,16 @@ export function ExperimentForm({
             {key === "Users" ? " · max " + limit : ""}
             <input
               type="number"
-              value={Number(c[key as keyof Config])}
-              onChange={(e) =>
-                set({
-                  ...c,
-                  [key]: +e.target.value,
+              value={Number(config[key as keyof Config])}
+              onChange={(event) =>
+                onChange({
+                  ...config,
+                  [key]: +event.target.value,
                   ...(key === "Instances"
                     ? {
                         Target: Math.max(
                           0,
-                          Math.min(c.Target, +e.target.value - 1),
+                          Math.min(config.Target, +event.target.value - 1),
                         ),
                       }
                     : {}),
@@ -158,18 +170,20 @@ export function ExperimentForm({
             />
           </label>
           {key === "Instances" &&
-            c.Policy === "weighted" &&
-            c.Weights.map((w, i) => (
-              <label key={i} className="weight">
-                App {i + 1} weight
+            config.Policy === "weighted" &&
+            config.Weights.map((weight, instanceIndex) => (
+              <label key={instanceIndex} className="weight">
+                App {instanceIndex + 1} weight
                 <input
                   type="number"
-                  value={w}
-                  onChange={(e) =>
-                    set({
-                      ...c,
-                      Weights: c.Weights.map((v, j) =>
-                        j === i ? +e.target.value : v,
+                  value={weight}
+                  onChange={(event) =>
+                    onChange({
+                      ...config,
+                      Weights: config.Weights.map((currentWeight, index) =>
+                        index === instanceIndex
+                          ? +event.target.value
+                          : currentWeight,
                       ),
                     })
                   }

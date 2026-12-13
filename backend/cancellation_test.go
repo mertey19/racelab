@@ -27,11 +27,11 @@ func TestGeneratorStopsInflight(t *testing.T) {
 	}))
 	defer server.Close()
 	g := gateway{loopback: server.URL, client: server.Client()}
-	c := defaults()
-	c.Seconds = 300
-	c.Total = 100000
+	cfg := defaults()
+	cfg.Seconds = 300
+	cfg.Total = 100000
 	finish := make(chan error, 1)
-	go func() { finish <- g.generate(ctx, newRun("cancel", c, "test")) }()
+	go func() { finish <- g.generate(ctx, newRun("cancel", cfg, "test")) }()
 	select {
 	case <-entered:
 	case <-time.After(3 * time.Second):
@@ -49,25 +49,25 @@ func TestGeneratorStopsInflight(t *testing.T) {
 	}
 }
 func TestConcurrentCounters(t *testing.T) {
-	x := newRun("counters", defaults(), "test")
-	x.health([3]bool{true, true, true})
+	experiment := newRun("counters", defaults(), "test")
+	experiment.health([3]bool{true, true, true})
 	for range 100 {
-		x.pending.Go(func() {
-			x.Lock()
-			id := x.b.pick("least", "key")
-			x.Unlock()
-			x.Lock()
-			x.b.nodes[id].finish(10, false)
-			x.Unlock()
+		experiment.pending.Go(func() {
+			experiment.Lock()
+			nodeIndex := experiment.balancer.pick("least", "key")
+			experiment.Unlock()
+			experiment.Lock()
+			experiment.balancer.nodes[nodeIndex].finish(10, false)
+			experiment.Unlock()
 		})
 	}
-	x.pending.Wait()
+	experiment.pending.Wait()
 	count := 0
-	for _, n := range x.frame().Nodes {
-		if n.Active != 0 || n.Success != n.Total {
-			t.Fatal(n)
+	for _, node := range experiment.frame().Nodes {
+		if node.Active != 0 || node.Success != node.Total {
+			t.Fatal(node)
 		}
-		count += n.Total
+		count += node.Total
 	}
 	if count != 100 {
 		t.Fatal(count)

@@ -65,16 +65,16 @@ func (w *consumerPool) run(ctx context.Context, url string, db *pgxpool.Pool) {
 	id := uuid.NewString()
 	_, err := db.Exec(ctx, "delete from worker_status where sampled<now()-interval '1 minute'")
 	report(err)
-	var slots []context.CancelFunc
+	var cancelFuncs []context.CancelFunc
 	var wg sync.WaitGroup
 	defer func() {
-		for _, cancel := range slots {
+		for _, cancel := range cancelFuncs {
 			cancel()
 		}
 		wg.Wait()
-		cleanup, cancel := context.WithTimeout(context.Background(), time.Second)
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		_, err := db.Exec(cleanup, "delete from worker_status where id=$1", id)
+		_, err := db.Exec(cleanupCtx, "delete from worker_status where id=$1", id)
 		report(err)
 	}()
 	tick := time.NewTicker(500 * time.Millisecond)
@@ -85,19 +85,19 @@ func (w *consumerPool) run(ctx context.Context, url string, db *pgxpool.Pool) {
 		err := db.QueryRow(ctx, `select (select count(*) from outbox where outcome is null),
            exists(select 1 from experiments where state='running' and reduced_until>now())`).Scan(&pending, &reduced)
 		if err == nil {
-			n := w.size(time.Now(), pending, reduced)
-			for len(slots) < n {
-				child, cancel := context.WithCancel(ctx)
-				slots = append(slots, cancel)
-				wg.Go(func() { broker(child, url, db, w.consume) })
+			targetSize := w.size(time.Now(), pending, reduced)
+			for len(cancelFuncs) < targetSize {
+				consumerCtx, cancel := context.WithCancel(ctx)
+				cancelFuncs = append(cancelFuncs, cancel)
+				wg.Go(func() { broker(consumerCtx, url, db, w.consume) })
 			}
-			for len(slots) > n {
-				slots[len(slots)-1]()
-				slots = slots[:len(slots)-1]
+			for len(cancelFuncs) > targetSize {
+				cancelFuncs[len(cancelFuncs)-1]()
+				cancelFuncs = cancelFuncs[:len(cancelFuncs)-1]
 			}
 			_, err = db.Exec(ctx, `insert into worker_status(id,connected,target,max_consumers,resources)
                 values($1,$2,$3,$4,$5) on conflict(id) do update set connected=excluded.connected,
-                target=excluded.target, max_consumers=excluded.max_consumers,sampled=now(),resources=excluded.resources`, id, w.connected.Load(), n, w.limit, w.monitor.latest.Load())
+                target=excluded.target, max_consumers=excluded.max_consumers,sampled=now(),resources=excluded.resources`, id, w.connected.Load(), targetSize, w.limit, w.monitor.latest.Load())
 		}
 		if err != nil && ctx.Err() == nil {
 			report(err)

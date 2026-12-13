@@ -58,195 +58,203 @@ func (c *distributionCache) get(samples []float64) Distribution {
 type run struct {
 	sync.Mutex
 	Frame
-	snapshotMu          sync.Mutex
-	totalStats          distributionCache
-	nodeStats           [3]distributionCache
-	b                   balancer
-	samples             []float64
-	prev                time.Time
-	prevCount           int
-	until               time.Time
-	target, delay, prob int
-	recoveredAt         time.Time
-	recovering          int
-	healthy             [3]bool
-	cancel              context.CancelFunc
-	issued              atomic.Int64
-	final               *Frame
-	closed              bool
-	inFlight            int
-	pending             sync.WaitGroup
+	snapshotMu       sync.Mutex
+	totalStats       distributionCache
+	nodeStats        [3]distributionCache
+	balancer         balancer
+	samples          []float64
+	lastSampleAt     time.Time
+	lastCompleted    int
+	faultUntil       time.Time
+	faultNode        int
+	faultDelayMS     int
+	faultProbability int
+	recoveredAt      time.Time
+	recoveryTarget   int
+	healthy          [3]bool
+	cancel           context.CancelFunc
+	issued           atomic.Int64
+	final            *Frame
+	closed           bool
+	inFlight         int
+	pending          sync.WaitGroup
 }
 
-func newRun(id string, c Config, version string) *run {
-	return &run{Frame: Frame{ID: id, State: "running", Config: c, Meta: metadata(version), Started: time.Now(), Audit: Audit{Remaining: c.Stock}}, b: newBalancer(c.Instances, c.Seed, c.Weights)}
-}
-func (x *run) log(e Event) {
-	if e.At.IsZero() {
-		e.At = time.Now()
+func newRun(id string, cfg Config, version string) *run {
+	return &run{
+		Frame: Frame{
+			ID: id, State: "running", Config: cfg, Meta: metadata(version),
+			Started: time.Now(), Audit: Audit{Remaining: cfg.Stock},
+		},
+		balancer: newBalancer(cfg.Instances, cfg.Seed, cfg.Weights),
 	}
-	if len(x.Events) == 64 {
-		copy(x.Events, x.Events[1:])
-		x.Events = x.Events[:63]
-	}
-	x.Events = append(x.Events, e)
 }
-func (x *run) note(kind, message string) {
-	x.Lock()
-	defer x.Unlock()
-	x.log(Event{Kind: kind, Message: message})
+func (r *run) log(event Event) {
+	if event.At.IsZero() {
+		event.At = time.Now()
+	}
+	if len(r.Events) == 64 {
+		copy(r.Events, r.Events[1:])
+		r.Events = r.Events[:63]
+	}
+	r.Events = append(r.Events, event)
+}
+func (r *run) note(kind, message string) {
+	r.Lock()
+	defer r.Unlock()
+	r.log(Event{Kind: kind, Message: message})
 }
 
 // Expose terminal results only after their replay transaction has committed.
-func (x *run) publish(f *Frame) {
-	x.Lock()
-	defer x.Unlock()
-	if x.final == nil || x.final.Seq < f.Seq {
-		x.final = f
-		x.State = f.State
+func (r *run) publish(frame *Frame) {
+	r.Lock()
+	defer r.Unlock()
+	if r.final == nil || r.final.Seq < frame.Seq {
+		r.final = frame
+		r.State = frame.State
 	}
 }
-func (x *run) frame() Frame {
+func (r *run) frame() Frame {
 	// Readers share computed percentiles. Dispatch never needs snapshotMu.
-	x.snapshotMu.Lock()
-	defer x.snapshotMu.Unlock()
-	x.Lock()
-	if x.final != nil {
-		f := *x.final
-		x.Unlock()
-		return f
+	r.snapshotMu.Lock()
+	defer r.snapshotMu.Unlock()
+	r.Lock()
+	if r.final != nil {
+		frame := *r.final
+		r.Unlock()
+		return frame
 	}
-	f := x.Frame
-	f.Events = append([]Event{}, x.Events...)
-	f.Nodes = make([]Node, len(x.b.nodes))
-	for i, n := range x.b.nodes {
-		n.Healthy = n.available(time.Now())
-		f.Nodes[i] = n
+	frame := r.Frame
+	frame.Events = append([]Event{}, r.Events...)
+	frame.Nodes = make([]Node, len(r.balancer.nodes))
+	for i, node := range r.balancer.nodes {
+		node.Healthy = node.available(time.Now())
+		frame.Nodes[i] = node
 	}
-	f.Issued = int(x.issued.Load())
-	samples := x.samples
-	x.Unlock()
+	frame.Issued = int(r.issued.Load())
+	samples := r.samples
+	r.Unlock()
 	// Existing slice prefixes are immutable. summarize clones them before sorting.
-	f.Distribution = x.totalStats.get(samples)
-	for i := range f.Nodes {
-		f.Nodes[i].Distribution = x.nodeStats[i].get(f.Nodes[i].samples)
-		f.Nodes[i].samples = nil
+	frame.Distribution = r.totalStats.get(samples)
+	for i := range frame.Nodes {
+		frame.Nodes[i].Distribution = r.nodeStats[i].get(frame.Nodes[i].samples)
+		frame.Nodes[i].samples = nil
 	}
-	f.Rejected += f.Refused
-	f.Oversold = max(0, f.Confirmed-f.Config.Stock)
-	if f.Elapsed > 0 {
-		f.RPS = float64(f.Completed) / f.Elapsed
+	frame.Rejected += frame.Refused
+	frame.Oversold = max(0, frame.Confirmed-frame.Config.Stock)
+	if frame.Elapsed > 0 {
+		frame.RPS = float64(frame.Completed) / frame.Elapsed
 	}
-	return f
+	return frame
 }
-func (x *run) health(up [3]bool) {
-	x.Lock()
-	defer x.Unlock()
-	x.healthy = up
-	for i := range x.b.nodes {
-		n := &x.b.nodes[i]
-		healthy := up[i] && !(x.Fault == "offline" && x.target == i)
-		if healthy != n.Healthy {
+func (r *run) health(up [3]bool) {
+	r.Lock()
+	defer r.Unlock()
+	r.healthy = up
+	for i := range r.balancer.nodes {
+		node := &r.balancer.nodes[i]
+		healthy := up[i] && !(r.Fault == "offline" && r.faultNode == i)
+		if healthy != node.Healthy {
 			kind := "failure"
 			if healthy {
 				kind = "healthy"
 			}
-			x.log(Event{Kind: kind, Message: n.Name + " · " + kind, Node: n.Name})
+			r.log(Event{Kind: kind, Message: node.Name + " · " + kind, Node: node.Name})
 		}
-		n.Healthy = healthy
+		node.Healthy = healthy
 	}
 }
 
-func (g *gateway) record(ctx context.Context, x *run, terminal string) error {
-	final := terminal != ""
-	a, err := audit(ctx, g.db, x.ID)
+func (g *gateway) record(ctx context.Context, experiment *run, finalState string) error {
+	final := finalState != ""
+	counts, err := audit(ctx, g.db, experiment.ID)
 	if err != nil {
 		return err
 	}
-	x.Lock()
-	x.Audit = a
-	x.Seq++
+	experiment.Lock()
+	experiment.Audit = counts
+	experiment.Seq++
 	now := time.Now()
-	if x.prev.IsZero() {
-		x.prev = x.Started
+	if experiment.lastSampleAt.IsZero() {
+		experiment.lastSampleAt = experiment.Started
 	}
-	x.Current = float64(x.Completed-x.prevCount) / now.Sub(x.prev).Seconds()
-	x.prev = now
-	x.prevCount = x.Completed
-	x.Elapsed = now.Sub(x.Started).Seconds()
-	x.Unlock()
-	if x.Config.Method == "queue" {
-		if e := g.enrich(ctx, x); e != nil {
-			return e
+	experiment.Current = float64(experiment.Completed-experiment.lastCompleted) / now.Sub(experiment.lastSampleAt).Seconds()
+	experiment.lastSampleAt = now
+	experiment.lastCompleted = experiment.Completed
+	experiment.Elapsed = now.Sub(experiment.Started).Seconds()
+	experiment.Unlock()
+	if experiment.Config.Method == "queue" {
+		if err := g.enrich(ctx, experiment); err != nil {
+			return err
 		}
 	}
-	f := x.frame()
+	frame := experiment.frame()
 	if final {
-		f.State = terminal
+		frame.State = finalState
 	}
-	if len(f.Events) > 12 && !final {
-		f.Events = f.Events[len(f.Events)-12:]
+	if len(frame.Events) > 12 && !final {
+		frame.Events = frame.Events[len(frame.Events)-12:]
 	}
 	err = pgx.BeginFunc(ctx, g.db, func(tx pgx.Tx) error {
-		return saveFrame(ctx, tx, f, final)
+		return saveFrame(ctx, tx, frame, final)
 	})
 	if err == nil && final {
-		x.publish(&f)
+		experiment.publish(&frame)
 	}
 	return err
 }
 
 // Keep the final replay frame and report in a single commit.
-func saveFrame(ctx context.Context, tx pgx.Tx, f Frame, final bool) error {
-	if _, err := tx.Exec(ctx, "insert into snapshots(id,seq,frame) values($1,$2,$3)", f.ID, f.Seq, f); err != nil {
+func saveFrame(ctx context.Context, tx pgx.Tx, frame Frame, final bool) error {
+	if _, err := tx.Exec(ctx, "insert into snapshots(id,seq,frame) values($1,$2,$3)", frame.ID, frame.Seq, frame); err != nil {
 		return err
 	}
-	if f.Seq > 600 {
-		if _, err := tx.Exec(ctx, "delete from snapshots where id=$1 and seq<=$2", f.ID, f.Seq-600); err != nil {
+	if frame.Seq > 600 {
+		if _, err := tx.Exec(ctx, "delete from snapshots where id=$1 and seq<=$2", frame.ID, frame.Seq-600); err != nil {
 			return err
 		}
 	}
 	if final {
-		_, err := tx.Exec(ctx, "update experiments set result=$2,state=$3,pause_until=null,reduced_until=null where id=$1", f.ID, f, f.State)
+		_, err := tx.Exec(ctx, "update experiments set result=$2,state=$3,pause_until=null,reduced_until=null where id=$1", frame.ID, frame, frame.State)
 		return err
 	}
 	return nil
 }
 
 // Resolve only the bounded live sample. Older rows stay in PostgreSQL.
-func (g *gateway) enrich(ctx context.Context, x *run) error {
-	x.Lock()
+func (g *gateway) enrich(ctx context.Context, experiment *run) error {
+	experiment.Lock()
 	var keys []string
-	for _, e := range x.Events {
-		if e.Kind == "queue" && e.WorkerStart == nil {
-			keys = append(keys, e.Key)
+	for _, event := range experiment.Events {
+		if event.Kind == "queue" && event.WorkerStart == nil {
+			keys = append(keys, event.Key)
 		}
 	}
-	x.Unlock()
+	experiment.Unlock()
 	if len(keys) == 0 {
 		return nil
 	}
-	rows, err := g.db.Query(ctx, "select token,worker_ms,finished from outbox where id=$1 and token=any($2) and finished is not null", x.ID, keys)
+	rows, err := g.db.Query(ctx, "select token,worker_ms,finished from outbox where id=$1 and token=any($2) and finished is not null", experiment.ID, keys)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var key string
-		var d float64
-		var at time.Time
-		if e := rows.Scan(&key, &d, &at); e != nil {
-			return e
+		var workerMS float64
+		var finishedAt time.Time
+		if err := rows.Scan(&key, &workerMS, &finishedAt); err != nil {
+			return err
 		}
-		start := at.Add(-time.Duration(d * 1e6))
-		x.Lock()
-		for i, e := range x.Events {
-			if e.Key == key && e.Kind == "queue" {
-				x.Events[i].WorkerStart = &start
-				x.Events[i].WorkerMS = d
+		workerStart := finishedAt.Add(-time.Duration(workerMS * 1e6))
+		experiment.Lock()
+		for i, event := range experiment.Events {
+			if event.Key == key && event.Kind == "queue" {
+				experiment.Events[i].WorkerStart = &workerStart
+				experiment.Events[i].WorkerMS = workerMS
 			}
 		}
-		x.Unlock()
+		experiment.Unlock()
 	}
 	return rows.Err()
 }

@@ -89,8 +89,12 @@ export function Chart({
   useEffect(() => {
     if (ref.current)
       getInstanceByDom(ref.current)?.setOption({
-        xAxis: { data: samples.map((s) => s.Elapsed.toFixed(1) + "s") },
-        series: [{ data: samples.map((s) => Number(s.Current.toFixed(1))) }],
+        xAxis: {
+          data: samples.map((sample) => sample.Elapsed.toFixed(1) + "s"),
+        },
+        series: [
+          { data: samples.map((sample) => Number(sample.Current.toFixed(1))) },
+        ],
       });
   }, [samples, light]);
   return <div className="chart" ref={ref} />;
@@ -100,30 +104,32 @@ type Metric = {
   icon: typeof Gauge;
   color: string;
   unit: string;
-  value: (f: Frame) => number | null;
+  value: (frame: Frame) => number | null;
 };
-const healthy = (f: Frame) => f.Nodes.filter((n) => n.Healthy).length;
+const healthy = (frame: Frame) =>
+  frame.Nodes.filter((node) => node.Healthy).length;
 const metrics: Metric[] = [
   {
     title: "Throughput",
     icon: Activity,
     color: "#599cff",
     unit: "req/s",
-    value: (f) => f.Current,
+    value: (frame) => frame.Current,
   },
   {
     title: "P95 latency",
     icon: Timer,
     color: "#2dd4e9",
     unit: "ms",
-    value: (f) => (f.Completed ? f.P95 : null),
+    value: (frame) => (frame.Completed ? frame.P95 : null),
   },
   {
     title: "Error rate",
     icon: CircleAlert,
     color: "#fc8d78",
     unit: "%",
-    value: (f) => (f.Completed ? (100 * f.Errors) / f.Completed : null),
+    value: (frame) =>
+      frame.Completed ? (100 * frame.Errors) / frame.Completed : null,
   },
   {
     title: "Instances",
@@ -137,14 +143,15 @@ const metrics: Metric[] = [
     icon: Zap,
     color: "#f4b85d",
     unit: "%",
-    value: (f) => (f.Lookups ? (100 * f.Hits) / f.Lookups : null),
+    value: (frame) =>
+      frame.Lookups ? (100 * frame.Hits) / frame.Lookups : null,
   },
   {
     title: "Queue depth",
     icon: Layers3,
     color: "#ad91ff",
     unit: "pending",
-    value: (f) => f.Pending,
+    value: (frame) => frame.Pending,
   },
 ];
 function Spark({ series, color }: { series: number[]; color: string }) {
@@ -178,15 +185,21 @@ function Spark({ series, color }: { series: number[]; color: string }) {
     </svg>
   );
 }
-export function Metrics({ f, samples = [] }: { f: Frame; samples?: Frame[] }) {
+export function Metrics({
+  frame,
+  samples = [],
+}: {
+  frame: Frame;
+  samples?: Frame[];
+}) {
   return (
     <div className="metrics">
       {metrics.map(({ title, icon: Icon, color, unit, value }, i) => {
-        const v = i === 0 && !running(f) ? f.RPS : value(f);
+        const reading = i === 0 && !running(frame) ? frame.RPS : value(frame);
         const series = samples
           .slice(-50)
           .map(value)
-          .filter((x) => x !== null);
+          .filter((sample) => sample !== null);
         return (
           <div
             key={title}
@@ -202,11 +215,11 @@ export function Metrics({ f, samples = [] }: { f: Frame; samples?: Frame[] }) {
             </small>
             <div className="figure">
               <b>
-                {v == null ? "—" : num(v, i === 1 ? 2 : 1)}
-                {v != null && unit === "%" ? "%" : ""}
-                {i === 3 ? <em> / {f.Nodes.length}</em> : null}
+                {reading == null ? "—" : num(reading, i === 1 ? 2 : 1)}
+                {reading != null && unit === "%" ? "%" : ""}
+                {i === 3 ? <em> / {frame.Nodes.length}</em> : null}
               </b>
-              {v != null && unit !== "%" && <small>{unit}</small>}
+              {reading != null && unit !== "%" && <small>{unit}</small>}
             </div>
             <Spark series={series} color={color} />
           </div>
@@ -218,10 +231,10 @@ export function Metrics({ f, samples = [] }: { f: Frame; samples?: Frame[] }) {
 export function KV({ data }: { data: Record<string, string | number> }) {
   return (
     <dl>
-      {Object.entries(data).map(([k, v]) => (
-        <div key={k}>
-          <dt>{k}</dt>
-          <dd>{v}</dd>
+      {Object.entries(data).map(([key, value]) => (
+        <div key={key}>
+          <dt>{key}</dt>
+          <dd>{value}</dd>
         </div>
       ))}
     </dl>
@@ -237,19 +250,19 @@ const deps: Record<string, string> = {
   Workers: "PostgreSQL",
 };
 export function Inspector({
-  f,
+  frame,
   samples,
   light,
 }: {
-  f: Frame;
+  frame: Frame;
   samples: Frame[];
   light: boolean;
 }) {
   const { selected, pick } = useView();
-  const node = f.Nodes.find((n) => n.Name === selected);
+  const node = frame.Nodes.find((instance) => instance.Name === selected);
   const name =
     node?.Name ?? (selected.startsWith("app") ? "Gateway" : selected);
-  const recent = f.Events.filter((e) => !node || e.Node === name)
+  const recent = frame.Events.filter((event) => !node || event.Node === name)
     .slice(-3)
     .reverse();
   return (
@@ -308,34 +321,34 @@ export function Inspector({
           <KV
             data={{
               Health:
-                name === "Redis" && f.Fault === "redis"
+                name === "Redis" && frame.Fault === "redis"
                   ? "Bypassed"
-                  : name === "Workers" && f.Fault === "pause"
+                  : name === "Workers" && frame.Fault === "pause"
                     ? "Paused"
                     : "N/A",
               ...(name === "PostgreSQL"
-                ? { Queries: f.Queries, Remaining: f.Remaining }
+                ? { Queries: frame.Queries, Remaining: frame.Remaining }
                 : name === "Redis"
-                  ? { Hits: f.Hits, Lookups: f.Lookups }
+                  ? { Hits: frame.Hits, Lookups: frame.Lookups }
                   : name === "RabbitMQ" || name === "Workers"
                     ? {
-                        Pending: f.Pending,
-                        Processed: f.Processed,
-                        ...(name === "Workers" && f.Workers
+                        Pending: frame.Pending,
+                        Processed: frame.Processed,
+                        ...(name === "Workers" && frame.Workers
                           ? {
-                              Consumers: f.Workers.Connected,
-                              Target: f.Workers.Target,
-                              Limit: f.Workers.Limit,
+                              Consumers: frame.Workers.Connected,
+                              Target: frame.Workers.Target,
+                              Limit: frame.Workers.Limit,
                             }
                           : {}),
                       }
-                    : { Requests: f.Completed, Errors: f.Errors }),
+                    : { Requests: frame.Completed, Errors: frame.Errors }),
             }}
           />
         )}
         <KV
           data={{
-            "CPU / RSS": usageText(resourceSample(f, name)),
+            "CPU / RSS": usageText(resourceSample(frame, name)),
             Dependencies: deps[name] ?? "PostgreSQL · Redis",
           }}
         />
@@ -368,19 +381,25 @@ export function Inspector({
           <Server />
           Instance pool
         </h4>
-        {f.Nodes.map((n) => (
+        {frame.Nodes.map((instance) => (
           <button
-            key={n.Name}
-            aria-pressed={n.Name === name}
+            key={instance.Name}
+            aria-pressed={instance.Name === name}
             className="pool"
-            onClick={() => pick(n.Name)}
+            onClick={() => pick(instance.Name)}
           >
-            <i style={{ background: n.Healthy ? "#34d399" : "#f87171" }} />
-            {n.Name}
+            <i
+              style={{ background: instance.Healthy ? "#34d399" : "#f87171" }}
+            />
+            {instance.Name}
             <span>
-              <b style={{ width: pct(n.Total, Math.max(f.Completed, 1)) }} />
+              <b
+                style={{
+                  width: pct(instance.Total, Math.max(frame.Completed, 1)),
+                }}
+              />
             </span>
-            {num(n.Total)}
+            {num(instance.Total)}
           </button>
         ))}
       </section>
@@ -399,9 +418,9 @@ export function Inspector({
           Recent events
         </h4>
         {recent.length ? (
-          recent.map((e, i) => (
+          recent.map((event, i) => (
             <p className="mini" key={i}>
-              {new Date(e.At).toLocaleTimeString("en-GB")} · {e.Message}
+              {new Date(event.At).toLocaleTimeString("en-GB")} · {event.Message}
             </p>
           ))
         ) : (
@@ -419,34 +438,37 @@ const tabs = [
   "Errors",
   "Traces",
 ];
-function Waterfall({ event: e }: { event: Entry }) {
-  const offset = (s?: string) =>
-    s ? Math.max(0, Date.parse(s) - Date.parse(e.At)) : 0;
+function Waterfall({ event }: { event: Entry }) {
+  const offset = (timestamp?: string) =>
+    timestamp ? Math.max(0, Date.parse(timestamp) - Date.parse(event.At)) : 0;
   const spans: [string, number, number][] = [
-    ["Gateway", e.Duration, 0],
-    ["Application", e.App, offset(e.AppStart)],
-    ["Database", e.DB, offset(e.DBStart)],
-    ["Cache", e.Cache, offset(e.CacheStart)],
+    ["Gateway", event.Duration, 0],
+    ["Application", event.App, offset(event.AppStart)],
+    ["Database", event.DB, offset(event.DBStart)],
+    ["Cache", event.Cache, offset(event.CacheStart)],
   ];
-  if (e.WorkerStart && validMeasurement(e.WorkerMS))
-    spans.push(["Worker", e.WorkerMS, offset(e.WorkerStart)]);
-  const scale = Math.max(0.001, ...spans.map(([, v, t]) => v + t));
+  if (event.WorkerStart && validMeasurement(event.WorkerMS))
+    spans.push(["Worker", event.WorkerMS, offset(event.WorkerStart)]);
+  const scale = Math.max(
+    0.001,
+    ...spans.map(([, duration, offsetMs]) => duration + offsetMs),
+  );
   return (
     <div className="trace">
       <h3>
-        {e.Method} · {e.Code} · {e.Message}
+        {event.Method} · {event.Code} · {event.Message}
       </h3>
       <small>
-        {e.At} · Request {e.RequestID} · Trace {e.TraceID}
+        {event.At} · Request {event.RequestID} · Trace {event.TraceID}
       </small>
-      {spans.map(([k, v, t], i) => (
-        <div key={k}>
-          <span>{k}</span>
+      {spans.map(([label, duration, offsetMs], i) => (
+        <div key={label}>
+          <span>{label}</span>
           <div>
             <b
               style={{
-                marginLeft: pct(t, scale),
-                width: pct(v, scale),
+                marginLeft: pct(offsetMs, scale),
+                width: pct(duration, scale),
                 background: [
                   "#4f8cff",
                   "#34d399",
@@ -457,55 +479,63 @@ function Waterfall({ event: e }: { event: Entry }) {
               }}
             />
           </div>
-          {num(v, 2)} ms
+          {num(duration, 2)} ms
         </div>
       ))}
       <small>
-        Inclusive durations · {e.Queries} SQL commands · {e.Conflicts} conflicts
-        · {e.Retries} retries{" "}
-        {e.RetryAt?.map((t) => "+" + num(t, 2) + " ms ").join(" ")} ·{" "}
-        {e.Sampled ? "Sampled" : "Local timing"} · start offsets use service
-        clocks
+        Inclusive durations · {event.Queries} SQL commands · {event.Conflicts}{" "}
+        conflicts · {event.Retries} retries{" "}
+        {event.RetryAt?.map((retryAt) => "+" + num(retryAt, 2) + " ms ").join(
+          " ",
+        )}{" "}
+        · {event.Sampled ? "Sampled" : "Local timing"} · start offsets use
+        service clocks
       </small>
-      {e.SQL?.length ? <pre>{e.SQL.join("\n")}</pre> : null}
+      {event.SQL?.length ? <pre>{event.SQL.join("\n")}</pre> : null}
     </div>
   );
 }
-export function Console({ f, trace = false }: { f: Frame; trace?: boolean }) {
-  const [tab, set] = useState(trace ? 5 : 0),
-    [filter, search] = useState(""),
-    [paused, hold] = useState<Entry[] | null>(null),
-    [open, expand] = useState(true),
-    [entry, inspect] = useState<Entry | null>(null);
-  const rows = (paused ?? f.Events)
+export function Console({
+  frame,
+  trace = false,
+}: {
+  frame: Frame;
+  trace?: boolean;
+}) {
+  const [tab, setTab] = useState(trace ? 5 : 0),
+    [filter, setFilter] = useState(""),
+    [pausedEvents, setPausedEvents] = useState<Entry[] | null>(null),
+    [open, setOpen] = useState(true),
+    [entry, setEntry] = useState<Entry | null>(null);
+  const rows = (pausedEvents ?? frame.Events)
     .filter(
-      (e) =>
+      (event) =>
         [
           true,
-          e.Code,
-          e.Queries || e.Kind === "sql",
-          e.Kind === "queue",
-          e.Kind === "error",
-          e.TraceID,
+          event.Code,
+          event.Queries || event.Kind === "sql",
+          event.Kind === "queue",
+          event.Kind === "error",
+          event.TraceID,
         ][tab] &&
-        JSON.stringify(e).toLowerCase().includes(filter.toLowerCase()),
+        JSON.stringify(event).toLowerCase().includes(filter.toLowerCase()),
     )
     .reverse();
   return (
     <section className={"console " + (open ? "" : "closed")}>
       <div className="tabs">
         <SquareTerminal />
-        {tabs.map((s, i) => (
+        {tabs.map((label, i) => (
           <button
-            key={s}
+            key={label}
             className={i === tab ? "active" : ""}
             onClick={() => {
-              set(i);
-              expand(true);
-              inspect(null);
+              setTab(i);
+              setOpen(true);
+              setEntry(null);
             }}
           >
-            {s}
+            {label}
           </button>
         ))}
         <label>
@@ -514,16 +544,16 @@ export function Console({ f, trace = false }: { f: Frame; trace?: boolean }) {
             aria-label="Filter logs"
             placeholder="Filter…"
             value={filter}
-            onChange={(e) => search(e.target.value)}
+            onChange={(event) => setFilter(event.target.value)}
           />
         </label>
         <button
           title="Freeze logs"
-          onClick={() => hold(paused ? null : f.Events)}
+          onClick={() => setPausedEvents(pausedEvents ? null : frame.Events)}
         >
-          {paused ? <Play /> : <Pause />}
+          {pausedEvents ? <Play /> : <Pause />}
         </button>
-        <button title="Collapse logs" onClick={() => expand(!open)}>
+        <button title="Collapse logs" onClick={() => setOpen(!open)}>
           {open ? <ChevronDown /> : <ChevronUp />}
         </button>
       </div>
@@ -531,7 +561,7 @@ export function Console({ f, trace = false }: { f: Frame; trace?: boolean }) {
         <div className="logs">
           {entry ? (
             <>
-              <button className="float" onClick={() => inspect(null)}>
+              <button className="float" onClick={() => setEntry(null)}>
                 <X /> Close
               </button>
               <Waterfall event={entry} />
@@ -539,15 +569,15 @@ export function Console({ f, trace = false }: { f: Frame; trace?: boolean }) {
           ) : (
             <>
               {trace && rows[0] && <Waterfall event={rows[0]} />}
-              {rows.map((e, i) => (
+              {rows.map((event, i) => (
                 <button
-                  disabled={!e.TraceID}
+                  disabled={!event.TraceID}
                   className="log"
                   key={i}
-                  onClick={() => inspect(e)}
+                  onClick={() => setEntry(event)}
                 >
                   <time>
-                    {new Date(e.At).toLocaleTimeString("en-GB", {
+                    {new Date(event.At).toLocaleTimeString("en-GB", {
                       hour12: false,
                       fractionalSecondDigits: 3,
                       hour: "2-digit",
@@ -557,29 +587,31 @@ export function Console({ f, trace = false }: { f: Frame; trace?: boolean }) {
                   </time>
                   <b
                     className={
-                      e.Kind === "error" || e.Kind === "failure"
+                      event.Kind === "error" || event.Kind === "failure"
                         ? "red"
-                        : e.Kind === "queue"
+                        : event.Kind === "queue"
                           ? "purple"
                           : "green"
                     }
                   >
-                    {e.Kind}
+                    {event.Kind}
                   </b>
-                  <span>{e.Node || "controller"}</span>
+                  <span>{event.Node || "controller"}</span>
                   <em>
-                    {e.Code > 0 && (
-                      <code className={e.Code < 400 ? "green" : "red"}>
-                        {e.Code}
+                    {event.Code > 0 && (
+                      <code className={event.Code < 400 ? "green" : "red"}>
+                        {event.Code}
                       </code>
                     )}
-                    {e.Message}{" "}
-                    {tab === 2 && e.Queries ? "· " + e.Queries + " SQL" : ""}
+                    {event.Message}{" "}
+                    {tab === 2 && event.Queries
+                      ? "· " + event.Queries + " SQL"
+                      : ""}
                   </em>
-                  <span>{e.RequestID.slice(0, 8)}</span>
+                  <span>{event.RequestID.slice(0, 8)}</span>
                   <strong>
-                    {e.Code ? num(e.Duration, 2) + " ms" : ""}
-                    {e.TraceID && <ArrowUpRight />}
+                    {event.Code ? num(event.Duration, 2) + " ms" : ""}
+                    {event.TraceID && <ArrowUpRight />}
                   </strong>
                 </button>
               ))}

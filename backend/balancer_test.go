@@ -15,10 +15,10 @@ func TestPolicies(t *testing.T) {
 			}
 			counts := []int{0, 0, 0}
 			for i := range 60 {
-				j := b.pick(policy, "key")
-				counts[j]++
+				nodeIndex := b.pick(policy, "key")
+				counts[nodeIndex]++
 				if policy == "least" && i == 0 {
-					b.nodes[j].Active = 100
+					b.nodes[nodeIndex].Active = 100
 				}
 			}
 			switch policy {
@@ -53,29 +53,29 @@ func TestPolicies(t *testing.T) {
 	}
 }
 func TestProbeAndBreaker(t *testing.T) {
-	var h probe
-	h.update(true)
-	if h.up {
+	var healthProbe probe
+	healthProbe.update(true)
+	if healthProbe.up {
 		t.Fatal()
 	}
-	h.update(true)
-	if !h.up {
+	healthProbe.update(true)
+	if !healthProbe.up {
 		t.Fatal()
 	}
-	h.update(false)
-	if h.up {
+	healthProbe.update(false)
+	if healthProbe.up {
 		t.Fatal()
 	}
-	n := Node{Active: 3, Healthy: true}
+	node := Node{Active: 3, Healthy: true}
 	for range 3 {
-		n.finish(12, true)
+		node.finish(12, true)
 	}
-	if n.available(time.Now()) || !n.available(time.Now().Add(3*time.Second)) {
-		t.Fatal(n)
+	if node.available(time.Now()) || !node.available(time.Now().Add(3*time.Second)) {
+		t.Fatal(node)
 	}
 }
 func TestQuantiles(t *testing.T) {
-	if s := summarize([]float64{4, 1, 3, 2}); s.P50 != 2 || s.P99 != 4 || s.Mean != 2.5 {
-		t.Fatal(s)
+	if distribution := summarize([]float64{4, 1, 3, 2}); distribution.P50 != 2 || distribution.P99 != 4 || distribution.Mean != 2.5 {
+		t.Fatal(distribution)
 	}
 }

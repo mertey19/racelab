@@ -39,7 +39,7 @@ type Props = Transport & {
   notice: ReactNode;
   nav: string[];
   icons: (typeof Menu)[];
-  go: (index: number) => void;
+  navigate: (index: number) => void;
   stop: () => void;
   classic: () => void;
   start: () => void;
@@ -52,7 +52,7 @@ export default function Workspace(props: Props) {
     cursor,
     nav,
     icons,
-    go,
+    navigate,
     live,
     historical,
     online,
@@ -60,27 +60,28 @@ export default function Workspace(props: Props) {
     classic,
   } = props;
   const [tab, setTab] = useState(0),
-    [paper, setPaper] = useState(false),
-    [hide, setHide] = useState(false);
-  const [menu, showMenu] = useState(false),
-    [copied, copy] = useState(false);
+    [lightTheme, setLightTheme] = useState(false),
+    [inspectorHidden, setInspectorHidden] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false),
+    [copied, setCopied] = useState(false);
   const [compact, setCompact] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const target = useView((s) => s.selected),
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const selectedName = useView((s) => s.selected),
     select = useView((s) => s.pick);
-  const run = frames.at(-1)!,
-    f = tab === 1 ? run : frames[cursor];
+  const latestFrame = frames.at(-1)!,
+    frame = tab === 1 ? latestFrame : frames[cursor];
   const selected =
-    target.startsWith("app-") && !f.Nodes.some((n) => n.Name === target)
-      ? (f.Nodes[0]?.Name ?? "Gateway")
-      : target;
+    selectedName.startsWith("app-") &&
+    !frame.Nodes.some((node) => node.Name === selectedName)
+      ? (frame.Nodes[0]?.Name ?? "Gateway")
+      : selectedName;
   useEffect(() => {
     const media = window.matchMedia("(max-width:760px)");
     const resize = () => setCompact(media.matches);
     resize();
     media.addEventListener("change", resize);
-    const close = (e: KeyboardEvent) => {
-      if (e.key === "Escape") showMenu(false);
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
     };
     window.addEventListener("keydown", close);
     return () => {
@@ -93,49 +94,49 @@ export default function Workspace(props: Props) {
   const data = { frames, cursor, values, issues, compact };
   const goNode = (name: string) => {
     select(name);
-    setHide(false);
+    setInspectorHidden(false);
     setTab(0);
     window.scrollTo(0, 0);
   };
   const inspect = () => {
-    setHide(false);
+    setInspectorHidden(false);
     requestAnimationFrame(() =>
-      ref.current
+      workspaceRef.current
         ?.querySelector(".inspect")
         ?.scrollIntoView({ block: "start" }),
     );
   };
-  const save = () => {
+  const downloadRun = () => {
     const uri = URL.createObjectURL(
-      new Blob([JSON.stringify({ ...run, frames }, null, 2)], {
+      new Blob([JSON.stringify({ ...latestFrame, frames }, null, 2)], {
         type: "application/json",
       }),
     );
-    const a = document.createElement("a");
-    a.href = uri;
-    a.download = "racelab-" + run.ID.slice(0, 8) + ".json";
-    a.click();
+    const link = document.createElement("a");
+    link.href = uri;
+    link.download = "racelab-" + latestFrame.ID.slice(0, 8) + ".json";
+    link.click();
     setTimeout(() => URL.revokeObjectURL(uri), 3000);
   };
   const copyId = async () => {
     try {
-      await navigator.clipboard.writeText(run.ID);
-      copy(true);
-      setTimeout(() => copy(false), 1500);
+      await navigator.clipboard.writeText(latestFrame.ID);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
     } catch {
-      window.prompt("Run ID", run.ID);
+      window.prompt("Run ID", latestFrame.ID);
     }
   };
   const track = <Timeline {...data} {...props} goNode={goNode} />;
-  const status = historical ? "Replay" : run.State;
-  const onlineState = running(run);
+  const status = historical ? "Replay" : latestFrame.State;
+  const isRunning = running(latestFrame);
   return (
-    <div className="instrument" ref={ref}>
+    <div className="instrument" ref={workspaceRef}>
       <div
         className={
           "desk " +
-          (paper ? "paper " : "") +
-          (hide ? "hide " : "") +
+          (lightTheme ? "paper " : "") +
+          (inspectorHidden ? "hide " : "") +
           ["overview", "performance", "logview"][tab]
         }
       >
@@ -143,8 +144,8 @@ export default function Workspace(props: Props) {
           <button
             className="menu-toggle"
             title="Toggle sidebar"
-            aria-expanded={menu}
-            onClick={() => showMenu(!menu)}
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(!menuOpen)}
           >
             <Menu />
           </button>
@@ -154,23 +155,27 @@ export default function Workspace(props: Props) {
           </div>
           <i />
           <div className="crumb">
-            <button onClick={() => go(2)}>
+            <button onClick={() => navigate(2)}>
               <Layers3 />
               Experiments
             </button>
             <ChevronRight />
-            <b>{run.ID ? run.Config.Name : "New run"}</b>
+            <b>{latestFrame.ID ? latestFrame.Config.Name : "New run"}</b>
           </div>
           <div className="toolset">
             <button
               title={online ? "Stream" : "Polling"}
               className={"stream " + (online ? "connected" : "")}
-              onClick={() => go(11)}
+              onClick={() => navigate(11)}
             >
               <Radio />
               <span>{online ? "Stream" : "Polling"}</span>
             </button>
-            <button title="History" aria-label="History" onClick={() => go(9)}>
+            <button
+              title="History"
+              aria-label="History"
+              onClick={() => navigate(9)}
+            >
               <History />
             </button>
             <button title="3D workspace" onClick={classic}>
@@ -179,9 +184,9 @@ export default function Workspace(props: Props) {
             </button>
             <button
               className="border export"
-              disabled={!run.ID}
+              disabled={!latestFrame.ID}
               title="Export recorded frames"
-              onClick={save}
+              onClick={downloadRun}
             >
               <Download />
               Export
@@ -192,7 +197,7 @@ export default function Workspace(props: Props) {
                 {historical ? "Stop live run" : "Emergency stop"}
               </button>
             ) : (
-              <button className="primary" onClick={() => go(2)}>
+              <button className="primary" onClick={() => navigate(2)}>
                 <Play />
                 New run
               </button>
@@ -217,21 +222,21 @@ export default function Workspace(props: Props) {
           </div>
           <div className="info">
             <div className={"complete " + status}>
-              {onlineState || historical ? <Clock3 /> : <CircleCheck />}
+              {isRunning || historical ? <Clock3 /> : <CircleCheck />}
               {status}
             </div>
-            {run.ID && (
+            {latestFrame.ID && (
               <>
                 <i />
                 <span className="meta">
-                  {new Date(run.Started).toLocaleDateString("en-US", {
+                  {new Date(latestFrame.Started).toLocaleDateString("en-US", {
                     month: "short",
                     day: "numeric",
                     year: "numeric",
                   })}
                 </span>
                 <i />
-                <span>#{run.ID.slice(0, 8)}</span>
+                <span>#{latestFrame.ID.slice(0, 8)}</span>
                 <button title="Copy run ID" onClick={copyId}>
                   {copied ? <Check /> : <Copy />}
                 </button>
@@ -242,20 +247,20 @@ export default function Workspace(props: Props) {
                 <i />
                 <button
                   title="Switch canvas theme"
-                  onClick={() => setPaper(!paper)}
+                  onClick={() => setLightTheme(!lightTheme)}
                 >
-                  {paper ? <Moon /> : <Sun />}
+                  {lightTheme ? <Moon /> : <Sun />}
                 </button>
               </>
             )}
           </div>
         </div>
-        {menu && (
+        {menuOpen && (
           <>
             <button
               aria-label="Close menu"
               className="scrim"
-              onClick={() => showMenu(false)}
+              onClick={() => setMenuOpen(false)}
             />
             <nav className="drawer">
               {nav.map((name, i) => {
@@ -264,8 +269,8 @@ export default function Workspace(props: Props) {
                   <button
                     key={name}
                     onClick={() => {
-                      showMenu(false);
-                      go(i);
+                      setMenuOpen(false);
+                      navigate(i);
                     }}
                   >
                     <Icon />
@@ -282,7 +287,7 @@ export default function Workspace(props: Props) {
           </>
         )}
         {props.notice && <div className="desk-notice">{props.notice}</div>}
-        {!run.ID && (
+        {!latestFrame.ID && (
           <div className="empty-run">
             <span>Start a run to see requests and remaining seats.</span>
             <button
@@ -295,24 +300,27 @@ export default function Workspace(props: Props) {
             </button>
           </div>
         )}
-        {run.ID && (
+        {latestFrame.ID && (
           <div className="run-strip">
-            <span>{num(f.Completed)} requests</span>
+            <span>{num(frame.Completed)} requests</span>
             <span>
-              {num(tab === 1 || !running(f) ? f.RPS : f.Current, 1)} req/s
+              {num(tab === 1 || !running(frame) ? frame.RPS : frame.Current, 1)}{" "}
+              req/s
             </span>
-            <span>Stock {num(f.Remaining)}</span>
-            <span>Confirmed {num(f.Confirmed)}</span>
-            <span className={f.Oversold ? "warning" : ""}>
-              Oversold {num(f.Oversold)}
+            <span>Stock {num(frame.Remaining)}</span>
+            <span>Confirmed {num(frame.Confirmed)}</span>
+            <span className={frame.Oversold ? "warning" : ""}>
+              Oversold {num(frame.Oversold)}
             </span>
-            {f.Config.Barrier && (
-              <span className={f.Oversold ? "warning" : ""}>
-                {f.Oversold ? "Inconsistent result" : "Two synchronized reads"}
+            {frame.Config.Barrier && (
+              <span className={frame.Oversold ? "warning" : ""}>
+                {frame.Oversold
+                  ? "Inconsistent result"
+                  : "Two synchronized reads"}
               </span>
             )}
             {live && !historical ? (
-              <button onClick={() => go(5)}>Chaos lab</button>
+              <button onClick={() => navigate(5)}>Chaos lab</button>
             ) : (
               <button
                 disabled={frames.length < 2}
@@ -332,11 +340,11 @@ export default function Workspace(props: Props) {
             <>
               <div className="stage">
                 <Network
-                  frame={f}
+                  frame={frame}
                   selected={selected}
                   compact={compact}
                   pick={goNode}
-                  toggle={() => setHide(!hide)}
+                  toggle={() => setInspectorHidden(!inspectorHidden)}
                   inspect={inspect}
                 />
                 {track}
@@ -346,7 +354,9 @@ export default function Workspace(props: Props) {
                 selected={selected}
                 pick={select}
                 seek={props.seek}
-                close={() => (compact ? window.scrollTo(0, 0) : setHide(true))}
+                close={() =>
+                  compact ? window.scrollTo(0, 0) : setInspectorHidden(true)
+                }
               />
             </>
           ) : tab === 1 ? (
@@ -359,7 +369,7 @@ export default function Workspace(props: Props) {
               }}
             />
           ) : (
-            <Requests frame={f} open={goNode} details={classic}>
+            <Requests frame={frame} open={goNode} details={classic}>
               {track}
             </Requests>
           )}

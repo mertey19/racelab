@@ -16,22 +16,22 @@ func testDB(t *testing.T) *pgxpool.Pool {
 	if url == "" {
 		t.Skip("set TEST_DATABASE_URL for PostgreSQL tests")
 	}
-	p, err := database(t.Context(), url)
+	db, err := database(t.Context(), url)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(p.Close)
-	return p
+	t.Cleanup(db.Close)
+	return db
 }
-func testRun(t *testing.T, p *pgxpool.Pool, n int) string {
+func testRun(t *testing.T, db *pgxpool.Pool, stock int) string {
 	id := fmt.Sprint(time.Now().UnixNano())
-	if err := create(t.Context(), p, id, map[string]int{"Stock": n}, n); err != nil {
+	if err := create(t.Context(), db, id, map[string]int{"Stock": stock}, stock); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		for _, table := range []string{"reservations", "outbox", "snapshots", "ticket_inventory", "experiments"} {
-			if _, e := p.Exec(context.Background(), "delete from "+table+" where id=$1", id); e != nil {
-				t.Error(e)
+			if _, err := db.Exec(context.Background(), "delete from "+table+" where id=$1", id); err != nil {
+				t.Error(err)
 			}
 		}
 	})
@@ -40,30 +40,30 @@ func testRun(t *testing.T, p *pgxpool.Pool, n int) string {
 func TestConcurrent(t *testing.T) {
 	for _, method := range []string{"atomic", "pessimistic", "optimistic", "queue"} {
 		t.Run(method, func(t *testing.T) {
-			p := testDB(t)
-			id := testRun(t, p, 10)
+			db := testDB(t)
+			id := testRun(t, db, 10)
 			var wg sync.WaitGroup
 			for i := range 100 {
 				wg.Go(func() {
-					_, err := reserve(t.Context(), p, id, fmt.Sprint(i%25), method, nil)
+					_, err := reserve(t.Context(), db, id, fmt.Sprint(i%25), method, nil)
 					if err != nil {
 						t.Error(err)
 					}
 				})
 			}
 			wg.Wait()
-			a, err := audit(t.Context(), p, id)
-			if err != nil || a.Remaining < 0 || a.Confirmed != 10 || a.Duplicates != 0 || a.Remaining+a.Confirmed != 10 {
-				t.Fatal(a, err)
+			counts, err := audit(t.Context(), db, id)
+			if err != nil || counts.Remaining < 0 || counts.Confirmed != 10 || counts.Duplicates != 0 || counts.Remaining+counts.Confirmed != 10 {
+				t.Fatal(counts, err)
 			}
 		})
 	}
 }
 func TestBarrier(t *testing.T) {
-	p := testDB(t)
-	id := testRun(t, p, 1)
+	db := testDB(t)
+	id := testRun(t, db, 1)
 	var events []string
-	if err := demonstrate(t.Context(), p, id, func(s string) { events = append(events, s) }); err != nil || len(events) != 5 {
+	if err := demonstrate(t.Context(), db, id, func(s string) { events = append(events, s) }); err != nil || len(events) != 5 {
 		t.Fatal(err, events)
 	}
 	t.Log(events)
@@ -79,18 +79,18 @@ func TestCancel(t *testing.T) {
 	}
 }
 func TestRollback(t *testing.T) {
-	p := testDB(t)
-	id := testRun(t, p, 2)
-	if _, e := reserve(t.Context(), p, id, "one", "invalid", nil); e == nil {
+	db := testDB(t)
+	id := testRun(t, db, 2)
+	if _, err := reserve(t.Context(), db, id, "one", "invalid", nil); err == nil {
 		t.Fatal("expected rollback")
 	}
 	for range 2 {
-		if _, e := reserve(t.Context(), p, id, "one", "atomic", nil); e != nil {
-			t.Fatal(e)
+		if _, err := reserve(t.Context(), db, id, "one", "atomic", nil); err != nil {
+			t.Fatal(err)
 		}
 	}
-	a, e := audit(t.Context(), p, id)
-	if e != nil || a.Confirmed != 1 || a.Remaining != 1 {
-		t.Fatal(a, e)
+	counts, err := audit(t.Context(), db, id)
+	if err != nil || counts.Confirmed != 1 || counts.Remaining != 1 {
+		t.Fatal(counts, err)
 	}
 }

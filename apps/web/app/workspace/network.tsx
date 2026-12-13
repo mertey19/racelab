@@ -11,27 +11,29 @@ import { num, policies, type Frame } from "../model";
 import { Illustration, type Equipment } from "./illustrations";
 
 type Device = { name: string; kind: Equipment; caption: string; down: boolean };
-function services(f: Frame): Device[] {
+function services(frame: Frame): Device[] {
   return [
     { name: "Clients", kind: "Clients", caption: "", down: false },
     { name: "Gateway", kind: "Gateway", caption: "", down: false },
     {
       name: "Balancer",
       kind: "Balancer",
-      caption: policies[f.Config.Policy as keyof typeof policies] ?? "",
+      caption: policies[frame.Config.Policy as keyof typeof policies] ?? "",
       down: false,
     },
     ...Array.from({ length: 3 }, (_, i) => ({
-      name: f.Nodes[i]?.Name ?? "",
+      name: frame.Nodes[i]?.Name ?? "",
       kind: "Server" as const,
-      caption: f.Nodes[i]?.Healthy ? num(f.Nodes[i].Total) + " req" : "Offline",
-      down: !f.Nodes[i]?.Healthy,
+      caption: frame.Nodes[i]?.Healthy
+        ? num(frame.Nodes[i].Total) + " req"
+        : "Offline",
+      down: !frame.Nodes[i]?.Healthy,
     })),
     {
       name: "Redis",
       kind: "Redis",
-      caption: f.Fault === "redis" ? "Bypassed" : "Cache",
-      down: f.Fault === "redis",
+      caption: frame.Fault === "redis" ? "Bypassed" : "Cache",
+      down: frame.Fault === "redis",
     },
     {
       name: "PostgreSQL",
@@ -42,20 +44,20 @@ function services(f: Frame): Device[] {
     {
       name: "RabbitMQ",
       kind: "RabbitMQ",
-      caption: num(f.Pending) + " pending",
+      caption: num(frame.Pending) + " pending",
       down: false,
     },
     {
       name: "Workers",
       kind: "Workers",
       caption:
-        f.Fault === "pause"
+        frame.Fault === "pause"
           ? "Paused"
-          : f.Workers
-            ? num(f.Workers.Connected) +
-              (f.Workers.Connected === 1 ? " consumer" : " consumers")
+          : frame.Workers
+            ? num(frame.Workers.Connected) +
+              (frame.Workers.Connected === 1 ? " consumer" : " consumers")
             : "",
-      down: f.Fault === "pause",
+      down: frame.Fault === "pause",
     },
   ];
 }
@@ -167,11 +169,11 @@ function Connection({
   );
 }
 function PhoneLinks({
-  names,
+  devices,
   points,
   index,
 }: {
-  names: Device[];
+  devices: Device[];
   points: number[][];
   index: number;
 }) {
@@ -186,16 +188,16 @@ function PhoneLinks({
   const port = (x: number) =>
     "M343 50H389q10 0 10 10v52q0 10 -10 10H" + (x + 10) + "q-10 0 -10 10v54";
   const tap = (x: number) => "M" + x + " 186h-45q-10 0 -10 10v55q0 10 10 10h45";
-  const active = names
+  const active = devices
     .slice(3, 6)
-    .map((n, j) => ({
-      n,
+    .map((device, j) => ({
+      device,
       x: points[j + 3][0],
       on:
-        !n.down &&
-        (index === j + 3 || (names[index].down && index >= 3 && index < 6)),
+        !device.down &&
+        (index === j + 3 || (devices[index].down && index >= 3 && index < 6)),
     }))
-    .filter((v) => v.n.name)
+    .filter((v) => v.device.name)
     .sort((a, b) => Number(a.on) - Number(b.on));
   return (
     <>
@@ -213,8 +215,8 @@ function PhoneLinks({
         "M205 460H150q-10 0-10-10V337q0-10 10-10H205",
         index === 9 || index === 7,
       )}
-      {active.map(({ n, x, on }) => (
-        <g key={n.name}>
+      {active.map(({ device, x, on }) => (
+        <g key={device.name}>
           {path(port(x), on)}
           {path(tap(x), on)}
           {on && path("M" + x + " 261H205v66", true)}
@@ -232,38 +234,39 @@ type Props = {
   inspect: () => void;
 };
 export function Network({
-  frame: f,
+  frame,
   selected,
   compact: phone,
   pick,
   toggle,
   inspect,
 }: Props) {
-  const [zoom, scale] = useState(1);
-  const names = services(f),
-    idx = Math.max(
+  const [zoom, setZoom] = useState(1);
+  const devices = services(frame),
+    selectedIndex = Math.max(
       0,
-      names.findIndex((n) => n.name === selected),
+      devices.findIndex((device) => device.name === selected),
     ),
-    points = layout(f.Nodes.length, phone);
+    points = layout(frame.Nodes.length, phone);
   const W = phone ? 410 : 1150,
     H = phone ? 532 : 549;
-  const reroute = names[idx].down && idx >= 3 && idx <= 5;
-  const isHot = (i: number, j: number) =>
-    idx < 3
-      ? i <= idx
-      : idx < 6
-        ? i < 2 ||
-          j === idx ||
-          (i === idx && j === 7) ||
-          (reroute && (i === 2 || (j === 7 && i < 6)))
-        : idx === 6
-          ? j === 6
-          : idx === 7
-            ? j === 7 && i < 6
-            : idx === 8
-              ? i === 7 || i === 8
-              : i === 9 || j === 9;
+  const reroute =
+    devices[selectedIndex].down && selectedIndex >= 3 && selectedIndex <= 5;
+  const isHot = (from: number, to: number) =>
+    selectedIndex < 3
+      ? from <= selectedIndex
+      : selectedIndex < 6
+        ? from < 2 ||
+          to === selectedIndex ||
+          (from === selectedIndex && to === 7) ||
+          (reroute && (from === 2 || (to === 7 && from < 6)))
+        : selectedIndex === 6
+          ? to === 6
+          : selectedIndex === 7
+            ? to === 7 && from < 6
+            : selectedIndex === 8
+              ? from === 7 || from === 8
+              : from === 9 || to === 9;
   const wires = [
     [0, 1],
     [1, 2],
@@ -280,11 +283,11 @@ export function Network({
     [8, 9],
     [9, 7],
   ]
-    .filter(([i, j]) => names[i].name && names[j].name)
-    .map(([i, j]) => ({
-      i,
-      j,
-      on: isHot(i, j) && !names[i].down && !names[j].down,
+    .filter(([from, to]) => devices[from].name && devices[to].name)
+    .map(([from, to]) => ({
+      from,
+      to,
+      on: isHot(from, to) && !devices[from].down && !devices[to].down,
     }))
     .sort((a, b) => Number(a.on) - Number(b.on));
   return (
@@ -297,21 +300,25 @@ export function Network({
         <div className="rightTools">
           <button
             title="Zoom out"
-            onClick={() => scale(Math.max(0.5, zoom - 0.25))}
+            onClick={() => setZoom(Math.max(0.5, zoom - 0.25))}
           >
             <Minus />
           </button>
-          <button className="zoom" title="Reset zoom" onClick={() => scale(1)}>
+          <button
+            className="zoom"
+            title="Reset zoom"
+            onClick={() => setZoom(1)}
+          >
             {zoom * 100}%
           </button>
           <button
             title="Zoom in"
-            onClick={() => scale(Math.min(2, zoom + 0.25))}
+            onClick={() => setZoom(Math.min(2, zoom + 0.25))}
           >
             <Plus />
           </button>
           <i />
-          <button title="Fit network" onClick={() => scale(1)}>
+          <button title="Fit network" onClick={() => setZoom(1)}>
             <Scan />
           </button>
           <button title="Toggle inspector" onClick={toggle}>
@@ -326,9 +333,9 @@ export function Network({
             {
               "--scale": zoom,
               "--anchor":
-                (points[idx][0] / W) * 100 +
+                (points[selectedIndex][0] / W) * 100 +
                 "% " +
-                (points[idx][1] / H) * 100 +
+                (points[selectedIndex][1] / H) * 100 +
                 "%",
             } as CSSProperties
           }
@@ -339,28 +346,32 @@ export function Network({
             aria-label="Service connections"
           >
             {phone ? (
-              <PhoneLinks points={points} index={idx} names={names} />
+              <PhoneLinks
+                points={points}
+                index={selectedIndex}
+                devices={devices}
+              />
             ) : (
-              wires.map(({ i, j, on }) => (
+              wires.map(({ from, to, on }) => (
                 <Connection
-                  key={i + "-" + j}
-                  from={i}
-                  to={j}
+                  key={from + "-" + to}
+                  from={from}
+                  to={to}
                   on={on}
                   points={points}
                 />
               ))
             )}
-            {names.map(({ name, kind, caption, down }, i) => {
+            {devices.map(({ name, kind, caption, down }, i) => {
               if (!name) return null;
-              const sel = i === idx;
+              const isSelected = i === selectedIndex;
               const type =
                 kind === "Server"
                   ? down
-                    ? sel
+                    ? isSelected
                       ? "SelectedDown"
                       : "Down"
-                    : sel
+                    : isSelected
                       ? "Selected"
                       : "Server"
                   : kind;
@@ -368,11 +379,13 @@ export function Network({
                 <g
                   role="button"
                   aria-label={name}
-                  aria-pressed={sel}
+                  aria-pressed={isSelected}
                   tabIndex={0}
                   key={name}
                   className={
-                    "machine " + (sel ? "sel " : "") + (down ? "off" : "ok")
+                    "machine " +
+                    (isSelected ? "sel " : "") +
+                    (down ? "off" : "ok")
                   }
                   transform={
                     "translate(" +
@@ -381,9 +394,9 @@ export function Network({
                     (phone ? " scale(.82)" : "")
                   }
                   onClick={() => pick(name)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
                       pick(name);
                     }
                   }}
@@ -395,7 +408,7 @@ export function Network({
                     height={144}
                     fill="transparent"
                   />
-                  {sel && (
+                  {isSelected && (
                     <>
                       <path
                         d="M-57 17L0 -11 57 17 0 45Z"
@@ -409,7 +422,7 @@ export function Network({
                   <DeviceIcon kind={type} />
                   <text
                     textAnchor="middle"
-                    y={sel ? 70 : 61}
+                    y={isSelected ? 70 : 61}
                     className="m-name"
                   >
                     {name}
@@ -417,7 +430,7 @@ export function Network({
                   {!phone && (
                     <text
                       textAnchor="middle"
-                      y={sel ? 87 : 78}
+                      y={isSelected ? 87 : 78}
                       className="m-sub"
                     >
                       {caption}
@@ -443,7 +456,8 @@ export function Network({
       </div>
       <div className="mapstamp">
         <b>
-          {f.Nodes.filter((n) => n.Healthy).length}/{f.Nodes.length}
+          {frame.Nodes.filter((node) => node.Healthy).length}/
+          {frame.Nodes.length}
         </b>{" "}
         instances online
       </div>

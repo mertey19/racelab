@@ -41,33 +41,33 @@ func (g *gateway) current() *run { g.RLock(); defer g.RUnlock(); return g.active
 func (g *gateway) health() (up [3]bool) {
 	g.RLock()
 	defer g.RUnlock()
-	for i, v := range g.probes {
-		up[i] = v.up
+	for i, probe := range g.probes {
+		up[i] = probe.up
 	}
 	return
 }
 func (g *gateway) check() {
 	for g.ctx.Err() == nil {
 		var wg sync.WaitGroup
-		for i, u := range g.urls {
+		for i, appURL := range g.urls {
 			wg.Go(func() {
 				ctx, cancel := context.WithTimeout(g.ctx, 700*time.Millisecond)
 				defer cancel()
-				req, e := http.NewRequestWithContext(ctx, "GET", u+"/health?resources=1", nil)
+				req, requestErr := http.NewRequestWithContext(ctx, "GET", appURL+"/health?resources=1", nil)
 				var usage *Usage
-				ok := false
-				if e == nil {
+				healthy := false
+				if requestErr == nil {
 					resp, err := g.client.Do(req)
 					if err == nil {
-						ok = resp.StatusCode == 200
-						if ok && json.NewDecoder(resp.Body).Decode(&usage) != nil {
+						healthy = resp.StatusCode == 200
+						if healthy && json.NewDecoder(resp.Body).Decode(&usage) != nil {
 							usage = nil
 						}
 						resp.Body.Close()
 					}
 				}
 				g.Lock()
-				g.probes[i].update(ok)
+				g.probes[i].update(healthy)
 				g.probes[i].usage = usage
 				g.Unlock()
 			})
@@ -84,13 +84,13 @@ func (g *gateway) check() {
 			g.workers = workers
 			g.Unlock()
 		}
-		if x := g.current(); x != nil {
-			g.sampleServices(x)
-			x.Lock()
-			live := x.State == "running" || x.State == "draining"
-			x.Unlock()
+		if active := g.current(); active != nil {
+			g.sampleServices(active)
+			active.Lock()
+			live := active.State == "running" || active.State == "draining"
+			active.Unlock()
 			if live {
-				x.health(g.health())
+				active.health(g.health())
 			}
 		}
 		if wait(g.ctx, time.Second) != nil {
@@ -99,16 +99,16 @@ func (g *gateway) check() {
 	}
 }
 func (g *gateway) snapshot() Frame {
-	if x := g.current(); x != nil {
-		return x.frame()
+	if active := g.current(); active != nil {
+		return active.frame()
 	}
-	x := newRun("", defaults(), g.version)
-	g.sampleServices(x)
-	x.State = "idle"
-	x.Remaining = 0
-	x.health(g.health())
-	x.Events = nil
-	return x.frame()
+	idle := newRun("", defaults(), g.version)
+	g.sampleServices(idle)
+	idle.State = "idle"
+	idle.Remaining = 0
+	idle.health(g.health())
+	idle.Events = nil
+	return idle.frame()
 }
 
 func (g *gateway) stream(w http.ResponseWriter, r *http.Request) {
@@ -116,24 +116,24 @@ func (g *gateway) stream(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, errors.New("unknown stream"))
 		return
 	}
-	up := websocket.Upgrader{HandshakeTimeout: 3 * time.Second}
-	conn, e := up.Upgrade(w, r, nil)
-	if e != nil {
+	upgrader := websocket.Upgrader{HandshakeTimeout: 3 * time.Second}
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
 		return
 	}
 	conn.SetReadLimit(512)
 	conn.SetReadDeadline(time.Now().Add(25 * time.Second))
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(25 * time.Second)) })
-	done := make(chan struct{})
+	readerDone := make(chan struct{})
 	go func() {
-		defer close(done)
+		defer close(readerDone)
 		for {
-			if _, _, e := conn.ReadMessage(); e != nil {
+			if _, _, err := conn.ReadMessage(); err != nil {
 				return
 			}
 		}
 	}()
-	defer func() { conn.Close(); <-done }()
+	defer func() { conn.Close(); <-readerDone }()
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
 
@@ -141,20 +141,20 @@ func (g *gateway) stream(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-g.ctx.Done():
 			return
-		case <-done:
+		case <-readerDone:
 			return
 		case <-tick.C:
 			conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 			if i%20 == 0 && conn.WriteMessage(websocket.PingMessage, nil) != nil {
 				return
 			}
-			f := g.snapshot()
+			frame := g.snapshot()
 			if chi.URLParam(r, "stream") == "events" {
-				e = conn.WriteJSON(f.Events)
+				err = conn.WriteJSON(frame.Events)
 			} else {
-				e = conn.WriteJSON(f)
+				err = conn.WriteJSON(frame)
 			}
-			if e != nil {
+			if err != nil {
 				return
 			}
 		}

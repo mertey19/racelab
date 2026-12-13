@@ -93,7 +93,7 @@ const icons = [
   Settings2,
 ];
 function Laboratory() {
-  const { f: live, online, samples } = useExperimentStream();
+  const { liveFrame, online, samples } = useExperimentStream();
   const health = useQuery({
     queryKey: ["health"],
     queryFn: ({ signal }) => api<Health>("health", undefined, signal),
@@ -101,51 +101,55 @@ function Laboratory() {
     retry: 1,
   });
   const [classic, setClassic] = useState(false);
-  const [page, go] = useState(0),
-    [hide, collapse] = useState(
+  const [page, setPage] = useState(0),
+    [sidebarCollapsed, setSidebarCollapsed] = useState(
       () => typeof window !== "undefined" && innerWidth <= 900,
     ),
-    [light, theme] = useState(false),
-    [show, present] = useState(false),
-    [pending, busy] = useState(false),
-    [error, alert] = useState(""),
-    [dismissed, dismiss] = useState(""),
-    [config, configure] = useState<Config>(),
-    [pair, compare] = useState(Object.keys(pairs)[0]);
+    [light, setLight] = useState(false),
+    [presentationMode, setPresentationMode] = useState(false),
+    [pending, setPending] = useState(false),
+    [error, setError] = useState(""),
+    [dismissedWarningKey, setDismissedWarningKey] = useState(""),
+    [draftConfig, setDraftConfig] = useState<Config>(),
+    [comparisonPair, setComparisonPair] = useState(Object.keys(pairs)[0]);
   const {
-    frames,
-    replay,
-    pos,
-    jump,
+    replayFrames,
+    setReplayFrames,
+    frameIndex,
+    setFrameIndex,
     playing,
-    play,
+    setPlaying,
     speed,
-    adjust,
+    setSpeed,
     loadReplay,
     closeReplay,
   } = useReplay();
-  const [offset, change] = useState(0);
-  const f = frames[pos] ?? live;
-  const c = config ?? health.data?.Defaults;
-  const history = useQuery({
-    queryKey: ["history", offset],
+  const [historyOffset, setHistoryOffset] = useState(0);
+  const frame = replayFrames[frameIndex] ?? liveFrame;
+  const config = draftConfig ?? health.data?.Defaults;
+  const historyQuery = useQuery({
+    queryKey: ["history", historyOffset],
     queryFn: ({ signal }) =>
-      api<HistoryRow[]>("experiments?offset=" + offset, undefined, signal),
+      api<HistoryRow[]>(
+        "experiments?offset=" + historyOffset,
+        undefined,
+        signal,
+      ),
     enabled: [6, 8, 9].includes(page),
     refetchInterval: 2000,
   });
-  const perform = useCallback(async (fn: () => Promise<void>) => {
-    busy(true);
-    alert("");
+  const perform = useCallback(async (action: () => Promise<void>) => {
+    setPending(true);
+    setError("");
     try {
-      await fn();
-    } catch (e) {
-      alert(String(e));
+      await action();
+    } catch (actionError) {
+      setError(String(actionError));
     } finally {
-      busy(false);
+      setPending(false);
     }
   }, []);
-  if (!f || !c || !live)
+  if (!frame || !config || !liveFrame)
     return (
       <div className="legacy">
         <main className="boot">
@@ -156,26 +160,26 @@ function Laboratory() {
         </main>
       </div>
     );
-  const active = running(live);
-  const warning = f.Error || history.error?.message;
-  const warningKey = f.ID + "/" + warning;
-  const notice = error || (warningKey !== dismissed ? warning : "");
-  const navigate = (i: number) => {
-    go(i);
+  const liveRunActive = running(liveFrame);
+  const warning = frame.Error || historyQuery.error?.message;
+  const warningKey = frame.ID + "/" + warning;
+  const notice = error || (warningKey !== dismissedWarningKey ? warning : "");
+  const navigate = (pageIndex: number) => {
+    setPage(pageIndex);
     setClassic(false);
     closeReplay();
-    present(false);
-    if (innerWidth <= 900) collapse(true);
+    setPresentationMode(false);
+    if (innerWidth <= 900) setSidebarCollapsed(true);
   };
-  const start = (cfg: Config, comparison?: string) =>
+  const start = (runConfig: Config, comparison?: string) =>
     perform(async () => {
-      await api("benchmarks", variants(cfg, comparison));
+      await api("benchmarks", variants(runConfig, comparison));
       navigate(0);
-      present(cfg.Demo);
+      setPresentationMode(runConfig.Demo);
     });
   const stop = () =>
     perform(async () => {
-      await api("experiments/" + live.ID + "/stop", {});
+      await api("experiments/" + liveFrame.ID + "/stop", {});
     });
   const barrier = () =>
     start({
@@ -212,103 +216,118 @@ function Laboratory() {
       await api("experiments/" + ID + "/start", {});
       navigate(0);
     });
-  const entries = history.data ?? [];
-  const timeline = (frames.length ? frames.slice(0, pos + 1) : samples).slice(
-    -120,
-  );
-  const recorded = frames.length
-    ? frames
-    : samples.length && samples.at(-1)?.ID === live.ID
+  const entries = historyQuery.data ?? [];
+  const timeline = (
+    replayFrames.length ? replayFrames.slice(0, frameIndex + 1) : samples
+  ).slice(-120);
+  const workspaceFrames = replayFrames.length
+    ? replayFrames
+    : samples.length && samples.at(-1)?.ID === liveFrame.ID
       ? samples
-      : [live];
+      : [liveFrame];
   const banner = notice && (
     <div className="notice" role="alert">
       <TriangleAlert />
       {notice}
-      <button onClick={() => (error ? alert("") : dismiss(warningKey))}>
+      <button
+        onClick={() =>
+          error ? setError("") : setDismissedWarningKey(warningKey)
+        }
+      >
         Dismiss
       </button>
     </div>
   );
-  if (page === 0 && !show && !classic) {
+  if (page === 0 && !presentationMode && !classic) {
     return (
       <Workspace
-        key={recorded[0].ID}
-        frames={recorded}
-        cursor={frames.length ? pos : recorded.length - 1}
-        live={active}
+        key={workspaceFrames[0].ID}
+        frames={workspaceFrames}
+        cursor={replayFrames.length ? frameIndex : workspaceFrames.length - 1}
+        live={liveRunActive}
         online={online}
-        busy={active || pending || !health.data}
+        busy={liveRunActive || pending || !health.data}
         notice={banner}
         nav={nav}
         icons={icons}
-        go={navigate}
+        navigate={navigate}
         stop={stop}
-        start={() => start(c)}
+        start={() => start(config)}
         classic={() => {
           setClassic(true);
-          collapse(innerWidth <= 900);
+          setSidebarCollapsed(innerWidth <= 900);
         }}
-        historical={frames.length > 0}
+        historical={replayFrames.length > 0}
         playing={playing}
         speed={speed}
-        setSpeed={adjust}
-        seek={(i, resume = false) => {
-          if (!frames.length) replay(recorded);
-          jump(Math.max(0, Math.min(i, recorded.length - 1)));
-          play(resume);
+        setSpeed={setSpeed}
+        seek={(index, resume = false) => {
+          if (!replayFrames.length) setReplayFrames(workspaceFrames);
+          setFrameIndex(
+            Math.max(0, Math.min(index, workspaceFrames.length - 1)),
+          );
+          setPlaying(resume);
         }}
         exit={() => navigate(0)}
       />
     );
   }
-  const elapsed = [Math.floor(f.Elapsed / 60), Math.floor(f.Elapsed % 60)]
+  const elapsed = [
+    Math.floor(frame.Elapsed / 60),
+    Math.floor(frame.Elapsed % 60),
+  ]
     .map((n) => String(n).padStart(2, "0"))
     .join(":");
-  const progress = f.ID
-    ? Math.min(100, (100 * f.Completed) / f.Config.Total)
+  const progress = frame.ID
+    ? Math.min(100, (100 * frame.Completed) / frame.Config.Total)
     : 0;
-  const group = entries.find(
-    (r) =>
-      r.Result &&
-      r.Config.Group &&
-      r.Config.Variant !== "warmup" &&
-      (page !== 6 || r.Config.Variant !== "single"),
+  const groupId = entries.find(
+    (entry) =>
+      entry.Result &&
+      entry.Config.Group &&
+      entry.Config.Variant !== "warmup" &&
+      (page !== 6 || entry.Config.Variant !== "single"),
   )?.Config.Group;
   const rows = entries
     .filter(
-      (r) =>
-        r.Config.Group === group && r.Config.Variant !== "warmup" && r.Result,
+      (entry) =>
+        entry.Config.Group === groupId &&
+        entry.Config.Variant !== "warmup" &&
+        entry.Result,
     )
     .reverse()
-    .map((r) => r.Result!);
-  const ready = !active && !pending && !!health.data;
+    .map((entry) => entry.Result!);
+  const ready = !liveRunActive && !pending && !!health.data;
   const form = (
-    <ExperimentForm c={c} set={configure} limit={health.data?.Limit ?? 0} />
+    <ExperimentForm
+      config={config}
+      onChange={setDraftConfig}
+      limit={health.data?.Limit ?? 0}
+    />
   );
-  const experimentButton = frames.length ? null : (
-    <button className="primary" disabled={!ready} onClick={() => start(c)}>
+  const experimentButton = replayFrames.length ? null : (
+    <button className="primary" disabled={!ready} onClick={() => start(config)}>
       <Play />
       Start experiment
     </button>
   );
-  const phase = !running(f)
-    ? f.State === "idle"
+  const phase = !running(frame)
+    ? frame.State === "idle"
       ? "Ready"
-      : f.State === "finished"
+      : frame.State === "finished"
         ? "Measured results"
-        : f.State
-    : !f.Config.Demo
-      ? f.Config.Name
-      : f.Fault
-        ? f.Elapsed < 30
+        : frame.State
+    : !frame.Config.Demo
+      ? frame.Config.Name
+      : frame.Fault
+        ? frame.Elapsed < 30
           ? "Instance unavailable"
           : "Traffic redistributed"
-        : f.Elapsed < 10
+        : frame.Elapsed < 10
           ? "Baseline traffic"
-          : f.Elapsed < 20
+          : frame.Elapsed < 20
             ? "Increased demand"
-            : f.Elapsed < 40
+            : frame.Elapsed < 40
               ? "Monitoring traffic"
               : "Restoring capacity";
   return (
@@ -316,8 +335,8 @@ function Laboratory() {
       <div
         className={
           "shell " +
-          (hide || show ? "hide " : "") +
-          (show ? "show " : "") +
+          (sidebarCollapsed || presentationMode ? "hide " : "") +
+          (presentationMode ? "show " : "") +
           (light ? "light " : "")
         }
       >
@@ -369,16 +388,19 @@ function Laboratory() {
         </nav>
         <main>
           <header>
-            {!show && (
-              <button title="Toggle sidebar" onClick={() => collapse(!hide)}>
+            {!presentationMode && (
+              <button
+                title="Toggle sidebar"
+                onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+              >
                 <PanelLeft />
               </button>
             )}
-            <strong>{show ? "RaceLab" : nav[page]}</strong>
+            <strong>{presentationMode ? "RaceLab" : nav[page]}</strong>
             <ChevronRight />
             <span className="crumb">
               <FlaskConical />
-              {f.ID ? f.Config.Name : "No active run"}
+              {frame.ID ? frame.Config.Name : "No active run"}
             </span>
             <div className="actions">
               <small className={health.isError ? "red" : "green"}>
@@ -392,13 +414,16 @@ function Laboratory() {
                 <Timer />
                 {elapsed}
               </span>
-              {!show && (
-                <button title="Switch theme" onClick={() => theme(!light)}>
+              {!presentationMode && (
+                <button title="Switch theme" onClick={() => setLight(!light)}>
                   {light ? <Moon /> : <Sun />}
                 </button>
               )}
-              <button title="Presentation mode" onClick={() => present(!show)}>
-                {show ? (
+              <button
+                title="Presentation mode"
+                onClick={() => setPresentationMode(!presentationMode)}
+              >
+                {presentationMode ? (
                   <>
                     <ArrowLeft /> Exit
                   </>
@@ -406,12 +431,12 @@ function Laboratory() {
                   <MonitorPlay />
                 )}
               </button>
-              {active ? (
+              {liveRunActive ? (
                 <button className="danger" onClick={stop}>
                   <Square />
                   Emergency stop
                 </button>
-              ) : show ? (
+              ) : presentationMode ? (
                 <button onClick={demo} className="primary">
                   <Play />
                   Run demo
@@ -422,27 +447,31 @@ function Laboratory() {
             </div>
           </header>
           {banner}
-          {frames.length > 0 && (
+          {replayFrames.length > 0 && (
             <div className="replay">
               <strong>Replay</strong>
               <button
                 title="Previous"
-                onClick={() => jump(Math.max(0, pos - 1))}
+                onClick={() => setFrameIndex(Math.max(0, frameIndex - 1))}
               >
                 <SkipBack />
               </button>
               <button
                 title="Play replay"
                 onClick={() => {
-                  if (pos === frames.length - 1) jump(0);
-                  play(!playing);
+                  if (frameIndex === replayFrames.length - 1) setFrameIndex(0);
+                  setPlaying(!playing);
                 }}
               >
                 {playing ? <Pause /> : <Play />}
               </button>
               <button
                 title="Next"
-                onClick={() => jump(Math.min(frames.length - 1, pos + 1))}
+                onClick={() =>
+                  setFrameIndex(
+                    Math.min(replayFrames.length - 1, frameIndex + 1),
+                  )
+                }
               >
                 <SkipForward />
               </button>
@@ -450,53 +479,60 @@ function Laboratory() {
                 aria-label="Timeline"
                 type="range"
                 min="0"
-                max={frames.length - 1}
-                value={pos}
-                onChange={(e) => jump(+e.target.value)}
+                max={replayFrames.length - 1}
+                value={frameIndex}
+                onChange={(event) => setFrameIndex(+event.target.value)}
               />
               <small>
-                {num(f.Elapsed, 2)}s · {frames.length} frames · ~2 Hz
+                {num(frame.Elapsed, 2)}s · {replayFrames.length} frames · ~2 Hz
               </small>
               <select
                 aria-label="Playback speed"
                 value={speed}
-                onChange={(e) => adjust(+e.target.value)}
+                onChange={(event) => setSpeed(+event.target.value)}
               >
-                {[0.25, 0.5, 1, 2, 4].map((v) => (
-                  <option key={v} value={v}>
-                    {v}×
+                {[0.25, 0.5, 1, 2, 4].map((playbackRate) => (
+                  <option key={playbackRate} value={playbackRate}>
+                    {playbackRate}×
                   </option>
                 ))}
               </select>
-              {["failure", "recovery"].map((k) => {
-                const idx = frames.findIndex((v, i) =>
-                  k === "failure"
-                    ? v.Fault
-                    : !!frames[i - 1]?.Fault && !v.Fault,
+              {["failure", "recovery"].map((marker) => {
+                const markerIndex = replayFrames.findIndex((sample, i) =>
+                  marker === "failure"
+                    ? sample.Fault
+                    : !!replayFrames[i - 1]?.Fault && !sample.Fault,
                 );
                 return (
-                  <button key={k} disabled={idx < 0} onClick={() => jump(idx)}>
-                    {k}
+                  <button
+                    key={marker}
+                    disabled={markerIndex < 0}
+                    onClick={() => setFrameIndex(markerIndex)}
+                  >
+                    {marker}
                   </button>
                 );
               })}
               <button onClick={() => navigate(9)}>Exit</button>
             </div>
           )}
-          {page < 2 || show ? (
+          {page < 2 || presentationMode ? (
             <>
-              <Metrics f={f} samples={timeline} />
+              <Metrics frame={frame} samples={timeline} />
               <div className="workspace">
                 <div className="stage">
-                  <Topology frame={f} inspectable={page === 0 && !show} />
+                  <Topology
+                    frame={frame}
+                    inspectable={page === 0 && !presentationMode}
+                  />
                   <div className="runbar">
-                    {f.ID && !f.Config.Barrier && (
+                    {frame.ID && !frame.Config.Barrier && (
                       <div
                         className="progress"
                         title={
-                          num(f.Completed) +
+                          num(frame.Completed) +
                           " of " +
-                          num(f.Config.Total) +
+                          num(frame.Config.Total) +
                           " requests"
                         }
                       >
@@ -505,35 +541,36 @@ function Laboratory() {
                     )}
                     <span
                       className={
-                        "pill " + (f.Fault ? "red" : running(f) ? "green" : "")
+                        "pill " +
+                        (frame.Fault ? "red" : running(frame) ? "green" : "")
                       }
                     >
                       <i />
-                      {f.Fault === "offline" &&
-                        f.Nodes.some((n) => !n.Healthy) && (
+                      {frame.Fault === "offline" &&
+                        frame.Nodes.some((node) => !node.Healthy) && (
                           <span className="fault-target">
-                            {f.Nodes.find((n) => !n.Healthy)?.Name}
+                            {frame.Nodes.find((node) => !node.Healthy)?.Name}
                           </span>
                         )}
-                      {f.Fault || f.State}
+                      {frame.Fault || frame.State}
                     </span>
                     <span className="strategy">
                       <Layers3 />
-                      {methods[f.Config.Method as keyof typeof methods]}
+                      {methods[frame.Config.Method as keyof typeof methods]}
                     </span>
                     <span>
                       <Ticket />
-                      Stock <b>{f.ID ? num(f.Remaining) : "—"}</b>
+                      Stock <b>{frame.ID ? num(frame.Remaining) : "—"}</b>
                     </span>
                     <span>
-                      Confirmed <b className="green">{num(f.Confirmed)}</b>
+                      Confirmed <b className="green">{num(frame.Confirmed)}</b>
                     </span>
-                    <span className={f.Oversold ? "red" : ""}>
-                      Oversold <b>{f.Oversold}</b>
+                    <span className={frame.Oversold ? "red" : ""}>
+                      Oversold <b>{frame.Oversold}</b>
                     </span>
-                    {show ? (
+                    {presentationMode ? (
                       <strong>
-                        {phase} · {num(f.Elapsed, 1)}s
+                        {phase} · {num(frame.Elapsed, 1)}s
                       </strong>
                     ) : (
                       <button onClick={() => navigate(2)}>
@@ -543,10 +580,10 @@ function Laboratory() {
                     )}
                   </div>
 
-                  {page === 0 && !show && <Console f={f} />}
+                  {page === 0 && !presentationMode && <Console frame={frame} />}
                 </div>
-                {page === 0 && !show && (
-                  <Inspector f={f} samples={timeline} light={light} />
+                {page === 0 && !presentationMode && (
+                  <Inspector frame={frame} samples={timeline} light={light} />
                 )}
               </div>
             </>
@@ -577,29 +614,35 @@ function Laboratory() {
                     <small>{presets.length} scenarios · A runs before B</small>
                   </h3>
                   <div className="presets">
-                    {presets.map(([name, desc, props, mode], i) => (
-                      <button
-                        key={name}
-                        disabled={!ready}
-                        onClick={() =>
-                          start(
-                            { ...health.data!.Defaults, ...props, Name: name },
-                            mode,
-                          )
-                        }
-                      >
-                        <b>{String(i + 1).padStart(2, "0")}</b>
-                        <strong>{name}</strong>
-                        <ArrowUpRight />
-                        <p>{desc}</p>
-                        <small>
-                          {mode ?? props.Fault ?? "Idempotency"} ·{" "}
-                          {num(props.Total ?? 1000)} requests ·{" "}
-                          {props.Stock ?? 10}{" "}
-                          {props.Stock === 1 ? "seat" : "seats"}
-                        </small>
-                      </button>
-                    ))}
+                    {presets.map(
+                      ([name, description, overrides, comparison], i) => (
+                        <button
+                          key={name}
+                          disabled={!ready}
+                          onClick={() =>
+                            start(
+                              {
+                                ...health.data!.Defaults,
+                                ...overrides,
+                                Name: name,
+                              },
+                              comparison,
+                            )
+                          }
+                        >
+                          <b>{String(i + 1).padStart(2, "0")}</b>
+                          <strong>{name}</strong>
+                          <ArrowUpRight />
+                          <p>{description}</p>
+                          <small>
+                            {comparison ?? overrides.Fault ?? "Idempotency"} ·{" "}
+                            {num(overrides.Total ?? 1000)} requests ·{" "}
+                            {overrides.Stock ?? 10}{" "}
+                            {overrides.Stock === 1 ? "seat" : "seats"}
+                          </small>
+                        </button>
+                      ),
+                    )}
                   </div>
                 </>
               )}
@@ -636,15 +679,20 @@ function Laboratory() {
                       Compare naive and atomic
                     </button>
                   </div>
-                  {f.Config.Barrier && (
+                  {frame.Config.Barrier && (
                     <>
-                      {f.Events.filter((e) => e.Kind === "sql").map((e, i) => (
-                        <p key={i}>
-                          {i + 1}. {e.Message}
-                        </p>
-                      ))}
+                      {frame.Events.filter((event) => event.Kind === "sql").map(
+                        (event, i) => (
+                          <p key={i}>
+                            {i + 1}. {event.Message}
+                          </p>
+                        ),
+                      )}
                       <KV
-                        data={{ Committed: f.Confirmed, Oversold: f.Oversold }}
+                        data={{
+                          Committed: frame.Confirmed,
+                          Oversold: frame.Oversold,
+                        }}
                       />
                     </>
                   )}
@@ -661,19 +709,19 @@ function Laboratory() {
                   </p>
                   {form}
                   <h3>Current pool</h3>
-                  {f.Nodes.map((n) => (
-                    <details key={n.Name} open>
+                  {frame.Nodes.map((node) => (
+                    <details key={node.Name} open>
                       <summary>
-                        {n.Name} · {n.Healthy ? "Healthy" : "Unavailable"}
+                        {node.Name} · {node.Healthy ? "Healthy" : "Unavailable"}
                       </summary>
                       <KV
                         data={{
-                          Active: n.Active,
-                          Requests: n.Total,
-                          Success: n.Success,
-                          Failed: n.Failed,
-                          Weight: n.Weight,
-                          P95: num(n.P95, 2) + " ms",
+                          Active: node.Active,
+                          Requests: node.Total,
+                          Success: node.Success,
+                          Failed: node.Failed,
+                          Weight: node.Weight,
+                          P95: num(node.P95, 2) + " ms",
                         }}
                       />
                     </details>
@@ -687,19 +735,24 @@ function Laboratory() {
                     Database delay slows writes. Worker faults apply to queued
                     orders. All faults expire automatically.
                   </p>
-                  <ExperimentForm c={c} limit={256} set={configure} chaos />
+                  <ExperimentForm
+                    config={config}
+                    limit={256}
+                    onChange={setDraftConfig}
+                    chaos
+                  />
                   <div className="row">
                     <button
                       className="primary"
-                      disabled={!active || !c.Fault}
+                      disabled={!liveRunActive || !config.Fault}
                       onClick={() =>
                         perform(async () => {
                           await api("chaos/inject", {
-                            Fault: c.Fault,
-                            Target: c.Target,
-                            Delay: c.Delay,
-                            Probability: c.Probability,
-                            FaultFor: c.FaultFor,
+                            Fault: config.Fault,
+                            Target: config.Target,
+                            Delay: config.Delay,
+                            Probability: config.Probability,
+                            FaultFor: config.FaultFor,
                           });
                           navigate(0);
                         })
@@ -708,7 +761,7 @@ function Laboratory() {
                       Inject now
                     </button>
                     <button
-                      disabled={!active || !live.Fault}
+                      disabled={!liveRunActive || !liveFrame.Fault}
                       onClick={() =>
                         perform(async () => {
                           await api("chaos/recover", {});
@@ -717,13 +770,13 @@ function Laboratory() {
                     >
                       Recover
                     </button>
-                    {!active && experimentButton}
+                    {!liveRunActive && experimentButton}
                   </div>
                   <p>
                     Start an experiment to use the schedule. During a run,
                     choose Inject now to skip the wait.
                   </p>
-                  <Metrics f={f} />
+                  <Metrics frame={frame} />
                 </>
               )}
               {(page === 6 || page === 8) && (
@@ -737,26 +790,28 @@ function Laboratory() {
                       </p>
                       <select
                         aria-label="Comparison"
-                        value={pair}
-                        onChange={(e) => compare(e.target.value)}
+                        value={comparisonPair}
+                        onChange={(event) =>
+                          setComparisonPair(event.target.value)
+                        }
                       >
-                        {Object.keys(pairs).map((k) => (
-                          <option key={k}>{k}</option>
+                        {Object.keys(pairs).map((pairName) => (
+                          <option key={pairName}>{pairName}</option>
                         ))}
                       </select>
                       <div className="split">
-                        {variants(c, pair).map((v) => (
-                          <div key={v.Variant}>
+                        {variants(config, comparisonPair).map((variant) => (
+                          <div key={variant.Variant}>
                             <h3>
-                              {v.Variant} · {v.Method}
+                              {variant.Variant} · {variant.Method}
                             </h3>
                             <KV
                               data={{
-                                Servers: v.Instances,
-                                Routing: v.Policy,
-                                Cache: v.Cache ? "On" : "Off",
-                                Reads: v.Reads + "%",
-                                Seed: v.Seed,
+                                Servers: variant.Instances,
+                                Routing: variant.Policy,
+                                Cache: variant.Cache ? "On" : "Off",
+                                Reads: variant.Reads + "%",
+                                Seed: variant.Seed,
                               }}
                             />
                           </div>
@@ -766,15 +821,18 @@ function Laboratory() {
                   )}
                   <details>
                     <summary>
-                      Workload · {c.Repeat} {c.Repeat === 1 ? "run" : "runs"} ·{" "}
-                      {c.Warmup}s warm-up
+                      Workload · {config.Repeat}{" "}
+                      {config.Repeat === 1 ? "run" : "runs"} · {config.Warmup}s
+                      warm-up
                     </summary>
                     {form}
                   </details>
                   <button
                     className="primary"
                     disabled={!ready}
-                    onClick={() => start(c, page === 6 ? pair : undefined)}
+                    onClick={() =>
+                      start(config, page === 6 ? comparisonPair : undefined)
+                    }
                   >
                     {page === 6 ? "Run comparison" : "Run benchmark"}
                   </button>
@@ -788,7 +846,7 @@ function Laboratory() {
                     Select a request to see where it spent time. Each span
                     includes the work nested inside it.
                   </p>
-                  <Console f={f} trace />
+                  <Console frame={frame} trace />
                 </>
               )}
               {page === 9 && (
@@ -799,8 +857,8 @@ function Laboratory() {
                     pending,
                     openReplay,
                     reset,
-                    offset,
-                    change,
+                    offset: historyOffset,
+                    onOffsetChange: setHistoryOffset,
                   }}
                 />
               )}
@@ -838,13 +896,13 @@ function Laboratory() {
                 <>
                   <h3>Display</h3>
                   <div className="row">
-                    <button onClick={() => theme(!light)}>
+                    <button onClick={() => setLight(!light)}>
                       Use {light ? "dark" : "light"} theme
                     </button>
-                    <button onClick={() => present(true)}>
+                    <button onClick={() => setPresentationMode(true)}>
                       Presentation mode
                     </button>
-                    <button onClick={() => configure(undefined)}>
+                    <button onClick={() => setDraftConfig(undefined)}>
                       Restore defaults
                     </button>
                   </div>
@@ -855,7 +913,7 @@ function Laboratory() {
                       Redis: health.data?.Redis ? "Configured" : "Disabled",
                       RabbitMQ: health.data?.Queue ? "Configured" : "Disabled",
                       Concurrency: health.data?.Limit ?? "N/A",
-                      ...f.Meta,
+                      ...frame.Meta,
                     }}
                   />
                 </>

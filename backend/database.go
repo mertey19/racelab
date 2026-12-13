@@ -26,30 +26,30 @@ func database(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		return nil, err
 	}
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		if _, e := tx.Exec(ctx, "select pg_advisory_xact_lock(419285)"); e != nil {
-			return e
+		if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock(419285)"); err != nil {
+			return err
 		}
-		if _, e := tx.Exec(ctx, "create table if not exists migrations(name text primary key, applied timestamptz default now())"); e != nil {
-			return e
+		if _, err := tx.Exec(ctx, "create table if not exists migrations(name text primary key, applied timestamptz default now())"); err != nil {
+			return err
 		}
-		files, e := migrations.ReadDir("migrations")
-		if e != nil {
-			return e
+		files, err := migrations.ReadDir("migrations")
+		if err != nil {
+			return err
 		}
 		for _, file := range files {
-			tag, e := tx.Exec(ctx, "insert into migrations(name) values($1) on conflict do nothing", file.Name())
-			if e != nil {
-				return e
+			tag, err := tx.Exec(ctx, "insert into migrations(name) values($1) on conflict do nothing", file.Name())
+			if err != nil {
+				return err
 			}
 			if tag.RowsAffected() == 0 {
 				continue
 			}
-			data, e := migrations.ReadFile("migrations/" + file.Name())
-			if e != nil {
-				return e
+			data, err := migrations.ReadFile("migrations/" + file.Name())
+			if err != nil {
+				return err
 			}
-			if _, e = tx.Exec(ctx, string(data)); e != nil {
-				return e
+			if _, err = tx.Exec(ctx, string(data)); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -64,10 +64,10 @@ func database(ctx context.Context, url string) (*pgxpool.Pool, error) {
 type queryCounter struct{}
 type measurement struct{}
 
-func (queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
-	if x, ok := ctx.Value(measurement{}).(*Outcome); ok && d.SQL != "begin" && d.SQL != "commit" && d.SQL != "rollback" {
-		x.Queries++
-		x.SQL = append(x.SQL, d.SQL)
+func (queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, query pgx.TraceQueryStartData) context.Context {
+	if outcome, ok := ctx.Value(measurement{}).(*Outcome); ok && query.SQL != "begin" && query.SQL != "commit" && query.SQL != "rollback" {
+		outcome.Queries++
+		outcome.SQL = append(outcome.SQL, query.SQL)
 	}
 	return ctx
 }
@@ -84,23 +84,23 @@ type Outcome struct {
 }
 
 func ms(start time.Time) float64 { return float64(time.Since(start).Microseconds()) / 1000 }
-func wait(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
+func wait(ctx context.Context, duration time.Duration) error {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-t.C:
+	case <-timer.C:
 		return nil
 	}
 }
-func create(ctx context.Context, p *pgxpool.Pool, id string, config any, stock int) error {
-	return pgx.BeginFunc(ctx, p, func(tx pgx.Tx) error {
-		if _, e := tx.Exec(ctx, "insert into experiments(id,config) values($1,$2)", id, config); e != nil {
-			return e
+func create(ctx context.Context, db *pgxpool.Pool, id string, config any, stock int) error {
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "insert into experiments(id,config) values($1,$2)", id, config); err != nil {
+			return err
 		}
-		_, e := tx.Exec(ctx, "insert into ticket_inventory(id,stock) values($1,$2)", id, stock)
-		return e
+		_, err := tx.Exec(ctx, "insert into ticket_inventory(id,stock) values($1,$2)", id, stock)
+		return err
 	})
 }
 
@@ -110,16 +110,16 @@ var duplicate = errors.New("duplicate reservation")
 const maxRetries = 4
 
 // Only the unsafe path reads without holding a connection across the barrier.
-func reserve(ctx context.Context, p *pgxpool.Pool, id, key, method string, barrier func(int) error) (out Outcome, err error) {
+func reserve(ctx context.Context, db *pgxpool.Pool, id, key, method string, barrier func(int) error) (outcome Outcome, err error) {
 	start := time.Now()
-	defer func() { out.DB = ms(start) }()
-	ctx = context.WithValue(ctx, measurement{}, &out)
+	defer func() { outcome.DB = ms(start) }()
+	ctx = context.WithValue(ctx, measurement{}, &outcome)
 	if key == "" || len(key) > 128 || id == "" {
-		return out, errors.New("invalid reservation key")
+		return outcome, errors.New("invalid reservation key")
 	}
 	var stock int
 	if method == "naive" {
-		if err = p.QueryRow(ctx, "select stock from ticket_inventory where id=$1", id).Scan(&stock); err != nil {
+		if err = db.QueryRow(ctx, "select stock from ticket_inventory where id=$1", id).Scan(&stock); err != nil {
 			return
 		}
 		if barrier != nil {
@@ -128,65 +128,65 @@ func reserve(ctx context.Context, p *pgxpool.Pool, id, key, method string, barri
 			}
 		}
 		if stock == 0 {
-			out.Status = "sold out"
+			outcome.Status = "sold out"
 			return
 		}
 	}
 	for {
-		err = pgx.BeginFunc(ctx, p, func(tx pgx.Tx) error {
+		err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 			// Claim the key first. Rollback releases the claim on a rejected write.
-			tag, e := tx.Exec(ctx, "insert into reservations(id,token) values($1,$2) on conflict do nothing", id, key)
-			if e != nil {
-				return e
+			tag, err := tx.Exec(ctx, "insert into reservations(id,token) values($1,$2) on conflict do nothing", id, key)
+			if err != nil {
+				return err
 			}
 			if tag.RowsAffected() == 0 {
 				return duplicate
 			}
 			switch method {
 			case "naive":
-				_, e = tx.Exec(ctx, "update ticket_inventory set stock=$2,version=version+1 where id=$1", id, stock-1)
+				_, err = tx.Exec(ctx, "update ticket_inventory set stock=$2,version=version+1 where id=$1", id, stock-1)
 			case "atomic", "queue":
-				e = tx.QueryRow(ctx, "update ticket_inventory set stock=stock-1,version=version+1 where id=$1 and stock>0 returning stock", id).Scan(&stock)
+				err = tx.QueryRow(ctx, "update ticket_inventory set stock=stock-1,version=version+1 where id=$1 and stock>0 returning stock", id).Scan(&stock)
 			case "pessimistic", "optimistic":
 				sql := "select stock,version from ticket_inventory where id=$1"
 				if method == "pessimistic" {
 					sql += " for update"
 				}
 				var version int64
-				if e = tx.QueryRow(ctx, sql, id).Scan(&stock, &version); e != nil {
-					return e
+				if err = tx.QueryRow(ctx, sql, id).Scan(&stock, &version); err != nil {
+					return err
 				}
 				if stock == 0 {
 					return pgx.ErrNoRows
 				}
-				tag, e = tx.Exec(ctx, "update ticket_inventory set stock=stock-1,version=version+1 where id=$1 and version=$2 and stock>0", id, version)
-				if e == nil && tag.RowsAffected() == 0 {
+				tag, err = tx.Exec(ctx, "update ticket_inventory set stock=stock-1,version=version+1 where id=$1 and version=$2 and stock>0", id, version)
+				if err == nil && tag.RowsAffected() == 0 {
 					return conflict
 				}
 			default:
 				return fmt.Errorf("unknown strategy %q", method)
 			}
-			return e
+			return err
 		})
 		switch {
 		case err == nil:
-			out.Status = "confirmed"
+			outcome.Status = "confirmed"
 		case errors.Is(err, duplicate):
-			out.Status = "duplicate"
+			outcome.Status = "duplicate"
 			err = nil
 		case errors.Is(err, pgx.ErrNoRows):
-			out.Status = "sold out"
+			outcome.Status = "sold out"
 			err = nil
 		case errors.Is(err, conflict):
-			out.Conflicts++
-			if out.Retries < maxRetries {
-				out.Retries++
-				out.RetryAt = append(out.RetryAt, ms(start))
-				if err = wait(ctx, time.Duration(1<<out.Retries)*time.Millisecond); err == nil {
+			outcome.Conflicts++
+			if outcome.Retries < maxRetries {
+				outcome.Retries++
+				outcome.RetryAt = append(outcome.RetryAt, ms(start))
+				if err = wait(ctx, time.Duration(1<<outcome.Retries)*time.Millisecond); err == nil {
 					continue
 				}
 			} else {
-				out.Status = "contended"
+				outcome.Status = "contended"
 				err = nil
 			}
 		}
@@ -204,32 +204,32 @@ type auditReader interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
-func audit(ctx context.Context, p auditReader, id string) (a Audit, e error) {
-	e = p.QueryRow(ctx, `select stock,r.n,r.dups,q.pending,q.done,q.rejected,q.total,q.duration,q.commands
+func audit(ctx context.Context, db auditReader, id string) (counts Audit, err error) {
+	err = db.QueryRow(ctx, `select stock,r.n,r.dups,q.pending,q.done,q.rejected,q.total,q.duration,q.commands
  from ticket_inventory
  cross join (select count(*) n,count(*)-count(distinct token) dups from reservations where id=$1) r
  cross join (select count(*) filter(where outcome is null) pending,count(outcome) done,
  count(*) filter(where outcome='sold out') rejected,count(*) total,
  coalesce(avg(extract(epoch from finished-created)*1000),0)::float8 duration, coalesce(sum(queries),0) commands from outbox where id=$1) q
- where id=$1`, id).Scan(&a.Remaining, &a.Confirmed, &a.Duplicates, &a.Pending, &a.Processed, &a.Refused, &a.Accepted, &a.QueueMS, &a.WorkerQueries)
+ where id=$1`, id).Scan(&counts.Remaining, &counts.Confirmed, &counts.Duplicates, &counts.Pending, &counts.Processed, &counts.Refused, &counts.Accepted, &counts.QueueMS, &counts.WorkerQueries)
 	return
 }
 
-func demonstrate(ctx context.Context, p *pgxpool.Pool, id string, emit func(string)) error {
+func demonstrate(ctx context.Context, db *pgxpool.Pool, id string, emit func(string)) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	type reading struct{ i, stock int }
 	reads := make(chan reading, 2)
-	gates := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+	allowWrite := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
 	done := [2]chan error{make(chan error, 1), make(chan error, 1)}
 	for i := range 2 {
 		go func() {
-			_, err := reserve(ctx, p, id, string(rune('A'+i)), "naive", func(stock int) error {
+			_, err := reserve(ctx, db, id, string(rune('A'+i)), "naive", func(stock int) error {
 				reads <- reading{i, stock}
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
-				case <-gates[i]:
+				case <-allowWrite[i]:
 					return nil
 				}
 			})
@@ -238,8 +238,8 @@ func demonstrate(ctx context.Context, p *pgxpool.Pool, id string, emit func(stri
 	}
 	for range 2 {
 		select {
-		case r := <-reads:
-			emit(fmt.Sprintf("Request %c reads stock = %d", 'A'+r.i, r.stock))
+		case observed := <-reads:
+			emit(fmt.Sprintf("Request %c reads stock = %d", 'A'+observed.i, observed.stock))
 		case err := <-done[0]:
 			return err
 		case err := <-done[1]:
@@ -249,20 +249,20 @@ func demonstrate(ctx context.Context, p *pgxpool.Pool, id string, emit func(stri
 		}
 	}
 	for i := range 2 {
-		close(gates[i])
+		close(allowWrite[i])
 		if err := <-done[i]; err != nil {
 			return err
 		}
 		emit(fmt.Sprintf("Request %c confirms reservation", 'A'+i))
 	}
-	a, e := audit(ctx, p, id)
-	if e != nil {
-		return e
+	counts, err := audit(ctx, db, id)
+	if err != nil {
+		return err
 	}
-	if a.Confirmed != 2 || a.Remaining != 0 {
-		return fmt.Errorf("unexpected barrier result %+v", a)
+	if counts.Confirmed != 2 || counts.Remaining != 0 {
+		return fmt.Errorf("unexpected barrier result %+v", counts)
 	}
-	emit(fmt.Sprintf("Inconsistent result detected · %d confirmations for 1 seat", a.Confirmed))
+	emit(fmt.Sprintf("Inconsistent result detected · %d confirmations for 1 seat", counts.Confirmed))
 	return nil
 }
 func report(err error) {

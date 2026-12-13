@@ -12,8 +12,8 @@ import (
 
 // Keep the advisory lock on a dedicated session. A pool checkout could return
 // the lock to an unrelated query or deadlock a busy application pool.
-func claimController(ctx context.Context, p *pgxpool.Pool) (*pgx.Conn, error) {
-	conn, err := pgx.ConnectConfig(ctx, p.Config().ConnConfig.Copy())
+func claimController(ctx context.Context, db *pgxpool.Pool) (*pgx.Conn, error) {
+	conn, err := pgx.ConnectConfig(ctx, db.Config().ConnConfig.Copy())
 	if err != nil {
 		return nil, err
 	}
@@ -44,8 +44,8 @@ func guardController(ctx context.Context, owner *pgx.Conn, stop context.CancelFu
 	}
 }
 
-func recoverRuns(ctx context.Context, p *pgxpool.Pool) error {
-	rows, err := p.Query(ctx, "select id from experiments where state='running' order by created")
+func recoverRuns(ctx context.Context, db *pgxpool.Pool) error {
+	rows, err := db.Query(ctx, "select id from experiments where state='running' order by created")
 	if err != nil {
 		return err
 	}
@@ -54,7 +54,7 @@ func recoverRuns(ctx context.Context, p *pgxpool.Pool) error {
 		return err
 	}
 	for _, id := range ids {
-		if err := recoverRun(ctx, p, id); err != nil {
+		if err := recoverRun(ctx, db, id); err != nil {
 			return err
 		}
 	}
@@ -63,8 +63,8 @@ func recoverRuns(ctx context.Context, p *pgxpool.Pool) error {
 
 // HTTP observations cannot be reconstructed after a crash. Retain the last
 // checkpoint and re-read only facts that are durable in PostgreSQL.
-func recoverRun(ctx context.Context, p *pgxpool.Pool, id string) error {
-	return pgx.BeginFunc(ctx, p, func(tx pgx.Tx) error {
+func recoverRun(ctx context.Context, db *pgxpool.Pool, id string) error {
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		var config Config
 		var created time.Time
 		var latest []byte
@@ -77,43 +77,43 @@ func recoverRun(ctx context.Context, p *pgxpool.Pool, id string) error {
 		if err != nil {
 			return err
 		}
-		var f Frame
+		var frame Frame
 		if len(latest) > 0 {
-			if err := json.Unmarshal(latest, &f); err != nil {
+			if err := json.Unmarshal(latest, &frame); err != nil {
 				return err
 			}
 		} else {
-			f.Started = created
-			f.Events = []Event{}
-			f.Nodes = newBalancer(config.Instances, config.Seed, config.Weights).nodes
+			frame.Started = created
+			frame.Events = []Event{}
+			frame.Nodes = newBalancer(config.Instances, config.Seed, config.Weights).nodes
 		}
-		f.ID, f.Config = id, config
-		f.State = "interrupted"
-		f.Error = "Gateway restarted. HTTP metrics end at the last saved sample."
-		f.Fault = ""
-		f.Current = 0
-		for i := range f.Nodes {
-			f.Nodes[i].Active = 0
+		frame.ID, frame.Config = id, config
+		frame.State = "interrupted"
+		frame.Error = "Gateway restarted. HTTP metrics end at the last saved sample."
+		frame.Fault = ""
+		frame.Current = 0
+		for i := range frame.Nodes {
+			frame.Nodes[i].Active = 0
 		}
-		if err := refreshAudit(ctx, tx, &f); err != nil {
+		if err := refreshAudit(ctx, tx, &frame); err != nil {
 			return err
 		}
-		f.Events = append(f.Events, Event{Kind: "end", At: time.Now(), Message: f.Error})
-		f.Events = f.Events[max(0, len(f.Events)-64):]
-		f.Seq++
-		return saveFrame(ctx, tx, f, true)
+		frame.Events = append(frame.Events, Event{Kind: "end", At: time.Now(), Message: frame.Error})
+		frame.Events = frame.Events[max(0, len(frame.Events)-64):]
+		frame.Seq++
+		return saveFrame(ctx, tx, frame, true)
 	})
 }
 
-func refreshAudit(ctx context.Context, tx pgx.Tx, f *Frame) error {
-	a, err := audit(ctx, tx, f.ID)
+func refreshAudit(ctx context.Context, tx pgx.Tx, frame *Frame) error {
+	counts, err := audit(ctx, tx, frame.ID)
 	if err != nil {
 		return err
 	}
 	// The saved total already includes the previous queue refusal count.
-	f.Rejected += a.Refused - f.Refused
-	f.Audit = a
-	f.Oversold = max(0, a.Confirmed-f.Config.Stock)
+	frame.Rejected += counts.Refused - frame.Refused
+	frame.Audit = counts
+	frame.Oversold = max(0, counts.Confirmed-frame.Config.Stock)
 	return nil
 }
 
@@ -132,39 +132,39 @@ func (g *gateway) settlePending(ctx context.Context) error {
 	for _, id := range ids {
 		var updated *Frame
 		err = pgx.BeginFunc(ctx, g.db, func(tx pgx.Tx) error {
-			var f Frame
+			var frame Frame
 			err := tx.QueryRow(ctx, `select result from experiments
               where id=$1 and state in ('stopped','failed','interrupted')
-              and (result->>'Pending')::int>0 for update`, id).Scan(&f)
+              and (result->>'Pending')::int>0 for update`, id).Scan(&frame)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
 			if err != nil {
 				return err
 			}
-			previous := f.Audit
-			if err := refreshAudit(ctx, tx, &f); err != nil {
+			previous := frame.Audit
+			if err := refreshAudit(ctx, tx, &frame); err != nil {
 				return err
 			}
-			if f.Audit == previous {
+			if frame.Audit == previous {
 				return nil
 			}
-			f.Seq++
+			frame.Seq++
 			message := "Updated accepted order counts"
-			if f.Pending == 0 {
+			if frame.Pending == 0 {
 				message = "All accepted orders settled"
 			}
-			f.Events = append(f.Events, Event{Kind: "audit", At: time.Now(), Message: message})
-			f.Events = f.Events[max(0, len(f.Events)-64):]
-			updated = &f
-			return saveFrame(ctx, tx, f, true)
+			frame.Events = append(frame.Events, Event{Kind: "audit", At: time.Now(), Message: message})
+			frame.Events = frame.Events[max(0, len(frame.Events)-64):]
+			updated = &frame
+			return saveFrame(ctx, tx, frame, true)
 		})
 		if err != nil {
 			return err
 		}
 		if updated != nil {
-			if x := g.current(); x != nil && x.ID == id {
-				x.publish(updated)
+			if active := g.current(); active != nil && active.ID == id {
+				active.publish(updated)
 			}
 		}
 	}

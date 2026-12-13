@@ -52,25 +52,27 @@ export function Timeline({
   goNode,
   compact,
 }: Props) {
-  const f = frames[cursor],
-    last = frames.at(-1)!,
+  const frame = frames[cursor],
+    latestFrame = frames.at(-1)!,
     w = compact ? 280 : 900;
   const issue =
-    issues.find((i) => cursor >= i.start && cursor <= i.end) ?? issues.at(-1);
+    issues.find(
+      (interval) => cursor >= interval.start && cursor <= interval.end,
+    ) ?? issues.at(-1);
   const name = useView((s) => s.selected);
   const dx = w / frames.length,
     pin = dx * (cursor + 0.5),
     tx = Math.max(32, Math.min(w - 32, pin));
   const max = Math.max(1, ...values.flat());
-  const cap = Math.max(0.01, last.Elapsed),
-    base = frames[0].Seq > 1 ? frames[0].Elapsed : 0;
+  const endTime = Math.max(0.01, latestFrame.Elapsed),
+    startTime = frames[0].Seq > 1 ? frames[0].Elapsed : 0;
   const tickStep =
     [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200].find(
-      (n) => n >= (cap - base) / (compact ? 4 : 7),
+      (n) => n >= (endTime - startTime) / (compact ? 4 : 7),
     ) ?? 600;
   const ticks = Array.from(
-    { length: Math.min(10, 1 + Math.floor((cap - base) / tickStep)) },
-    (_, i) => base + i * tickStep,
+    { length: Math.min(10, 1 + Math.floor((endTime - startTime) / tickStep)) },
+    (_, i) => startTime + i * tickStep,
   );
   const enabled = frames.length > 1;
   return (
@@ -101,7 +103,7 @@ export function Timeline({
           <SkipForward />
         </button>
         <div className="elapsed">
-          <b>{time(f.Elapsed)} s</b> / {time(last.Elapsed)} s
+          <b>{time(frame.Elapsed)} s</b> / {time(latestFrame.Elapsed)} s
         </div>
         <i />
         <div className="legend2">Requests per second</div>
@@ -110,11 +112,11 @@ export function Timeline({
             <select
               value={speed}
               aria-label="Playback speed"
-              onChange={(e) => setSpeed(Number(e.target.value))}
+              onChange={(event) => setSpeed(Number(event.target.value))}
             >
-              {[0.25, 0.5, 1, 2, 4].map((s) => (
-                <option key={s} value={s}>
-                  {s}×
+              {[0.25, 0.5, 1, 2, 4].map((playbackRate) => (
+                <option key={playbackRate} value={playbackRate}>
+                  {playbackRate}×
                 </option>
               ))}
             </select>
@@ -138,14 +140,14 @@ export function Timeline({
       </div>
       <div className="strip">
         <div className="trackkeys">
-          {f.Nodes.map((n, i) => (
+          {frame.Nodes.map((node, i) => (
             <button
-              aria-pressed={name === n.Name}
-              key={n.Name}
-              onClick={() => goNode(n.Name)}
+              aria-pressed={name === node.Name}
+              key={node.Name}
+              onClick={() => goNode(node.Name)}
             >
-              <em className={n.Healthy ? "" : "bad"} />
-              {n.Name}
+              <em className={node.Healthy ? "" : "bad"} />
+              {node.Name}
               <b>{Math.round(values[cursor][i])}</b>
             </button>
           ))}
@@ -173,7 +175,8 @@ export function Timeline({
               </pattern>
             </defs>
             {ticks.map((t) => {
-              const x = ((t - base) / Math.max(0.01, cap - base)) * w;
+              const x =
+                ((t - startTime) / Math.max(0.01, endTime - startTime)) * w;
               return (
                 <g key={t}>
                   <path d={"M" + x + " 19V137"} stroke="var(--border)" />
@@ -192,20 +195,27 @@ export function Timeline({
                 </g>
               );
             })}
-            {f.Nodes.map((n, j) => {
+            {frame.Nodes.map((node, j) => {
               const y = 56 + 40 * j;
               return (
-                <g key={n.Name}>
+                <g key={node.Name}>
                   <path d={"M0 " + y + "h" + w} stroke="var(--border)" />
                   {issues
-                    .filter((t) => t.node === n.Name && t.reason === "offline")
-                    .map((t) => (
+                    .filter(
+                      (interval) =>
+                        interval.node === node.Name &&
+                        interval.reason === "offline",
+                    )
+                    .map((interval) => (
                       <rect
-                        key={t.start}
-                        x={t.start * dx}
+                        key={interval.start}
+                        x={interval.start * dx}
                         y={y - 34}
                         height={34}
-                        width={Math.max(dx, (t.end - t.start) * dx)}
+                        width={Math.max(
+                          dx,
+                          (interval.end - interval.start) * dx,
+                        )}
                         fill="url(#track-hatch)"
                       />
                     ))}
@@ -246,7 +256,7 @@ export function Timeline({
               fill="var(--hot)"
             />
             <text x={tx} y={12} textAnchor="middle" className="clock">
-              {time(f.Elapsed)} s
+              {time(frame.Elapsed)} s
             </text>
           </svg>
           <input
@@ -257,7 +267,7 @@ export function Timeline({
             min={0}
             max={frames.length - 1}
             step={1}
-            onChange={(e) => seek(Number(e.target.value))}
+            onChange={(event) => seek(Number(event.target.value))}
           />
         </div>
       </div>

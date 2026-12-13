@@ -22,18 +22,18 @@ export function Inspector({
   compact,
   close,
 }: Props) {
-  const f = frames[cursor],
-    idx = f.Nodes.findIndex((n) => n.Name === selected),
-    node = f.Nodes[idx];
-  const usage = resourceSample(f, selected);
+  const frame = frames[cursor],
+    nodeIndex = frame.Nodes.findIndex((instance) => instance.Name === selected),
+    node = frame.Nodes[nodeIndex];
+  const usage = resourceSample(frame, selected);
   const services = {
     Clients: [
       "Load generator",
       "Requests",
       "Completed",
       [
-        ["Concurrency", f.Config.Users],
-        ["Pattern", f.Config.Pattern],
+        ["Concurrency", frame.Config.Users],
+        ["Pattern", frame.Config.Pattern],
       ],
     ],
     Gateway: [
@@ -41,8 +41,8 @@ export function Inspector({
       "Requests",
       "Completed",
       [
-        ["Latency · P95", fixed(f.P95) + " ms"],
-        ["Errors", f.Errors],
+        ["Latency · P95", fixed(frame.P95) + " ms"],
+        ["Errors", frame.Errors],
       ],
     ],
     Balancer: [
@@ -50,10 +50,12 @@ export function Inspector({
       "Requests",
       "Completed",
       [
-        ["Policy", policies[f.Config.Policy as keyof typeof policies]],
+        ["Policy", policies[frame.Config.Policy as keyof typeof policies]],
         [
           "Online",
-          f.Nodes.filter((n) => n.Healthy).length + "/" + f.Nodes.length,
+          frame.Nodes.filter((instance) => instance.Healthy).length +
+            "/" +
+            frame.Nodes.length,
         ],
       ],
     ],
@@ -62,8 +64,8 @@ export function Inspector({
       "Lookups",
       "Lookups",
       [
-        ["Hits", num(f.Hits)],
-        ["Hit rate", pct(f.Hits, f.Lookups)],
+        ["Hits", num(frame.Hits)],
+        ["Hit rate", pct(frame.Hits, frame.Lookups)],
       ],
     ],
     PostgreSQL: [
@@ -71,8 +73,8 @@ export function Inspector({
       "SQL queries",
       "Queries",
       [
-        ["Worker queries", num(f.WorkerQueries)],
-        ["Stock", num(f.Remaining)],
+        ["Worker queries", num(frame.WorkerQueries)],
+        ["Stock", num(frame.Remaining)],
       ],
     ],
     RabbitMQ: [
@@ -80,8 +82,8 @@ export function Inspector({
       "Pending",
       "Pending",
       [
-        ["Accepted", num(f.Accepted)],
-        ["Processed", num(f.Processed)],
+        ["Accepted", num(frame.Accepted)],
+        ["Processed", num(frame.Processed)],
       ],
     ],
     Workers: [
@@ -89,11 +91,11 @@ export function Inspector({
       "Processed",
       "Processed",
       [
-        ["Confirmed", num(f.Confirmed)],
-        ["Pending", num(f.Pending)],
-        ["Connected", f.Workers?.Connected ?? "N/A"],
-        ["Target", f.Workers?.Target ?? "N/A"],
-        ["Limit", f.Workers?.Limit ?? "N/A"],
+        ["Confirmed", num(frame.Confirmed)],
+        ["Pending", num(frame.Pending)],
+        ["Connected", frame.Workers?.Connected ?? "N/A"],
+        ["Target", frame.Workers?.Target ?? "N/A"],
+        ["Limit", frame.Workers?.Limit ?? "N/A"],
       ],
     ],
   } satisfies Record<
@@ -113,17 +115,19 @@ export function Inspector({
     [],
   ];
   const series = node
-    ? values.map((r) => r[idx])
-    : frames.map((q, i) =>
+    ? values.map((nodeRates) => nodeRates[nodeIndex])
+    : frames.map((sample, i) =>
         metric === "Pending"
-          ? q.Pending
-          : (q[metric] - (frames[i - 1]?.[metric] ?? 0)) /
-            Math.max(0.001, q.Elapsed - (frames[i - 1]?.Elapsed ?? 0)),
+          ? sample.Pending
+          : (sample[metric] - (frames[i - 1]?.[metric] ?? 0)) /
+            Math.max(0.001, sample.Elapsed - (frames[i - 1]?.Elapsed ?? 0)),
       );
-  const total = f.Nodes.reduce((s, n) => s + n.Total, 0);
-  const markers = issues.flatMap((t) => [
-    { idx: t.start, text: t.node + " " + t.reason, off: true },
-    ...(t.open ? [] : [{ idx: t.end, text: t.node + " restored", off: false }]),
+  const total = frame.Nodes.reduce((sum, instance) => sum + instance.Total, 0);
+  const markers = issues.flatMap((issue) => [
+    { idx: issue.start, text: issue.node + " " + issue.reason, off: true },
+    ...(issue.open
+      ? []
+      : [{ idx: issue.end, text: issue.node + " restored", off: false }]),
   ]);
   return (
     <aside className="inspect">
@@ -151,7 +155,7 @@ export function Inspector({
       </div>
       <section className="block counting">
         <h3>{title}</h3>
-        <div className="count">{num(node?.Total ?? f[metric])}</div>
+        <div className="count">{num(node?.Total ?? frame[metric])}</div>
         <Mini marker={cursor} values={series} />
         <Values
           rows={
@@ -161,7 +165,7 @@ export function Inspector({
                   ["Failed", num(node.Failed)],
                   ["In flight", node.Active],
                 ]
-              : rows.map(([k, v]) => [k, v])
+              : rows.map(([label, value]) => [label, value])
           }
         />
       </section>
@@ -202,37 +206,41 @@ export function Inspector({
       )}
       <section className="block">
         <h3>Instance pool</h3>
-        {f.Nodes.map((n) => (
+        {frame.Nodes.map((instance) => (
           <button
-            className={"node-row " + (n.Name === selected ? "active" : "")}
-            key={n.Name}
-            onClick={() => pick(n.Name)}
+            className={
+              "node-row " + (instance.Name === selected ? "active" : "")
+            }
+            key={instance.Name}
+            onClick={() => pick(instance.Name)}
           >
-            <em className={n.Healthy ? "" : "bad"} />
-            {n.Name}
+            <em className={instance.Healthy ? "" : "bad"} />
+            {instance.Name}
             <span>
               <u
-                style={{ width: (n.Total / Math.max(total, 1)) * 100 + "%" }}
+                style={{
+                  width: (instance.Total / Math.max(total, 1)) * 100 + "%",
+                }}
               />
             </span>
-            <b>{num(n.Total)}</b>
+            <b>{num(instance.Total)}</b>
           </button>
         ))}
       </section>
       {markers.length > 0 && (
         <section className="block incident">
           <h3>Run markers</h3>
-          {markers.map((m) => (
+          {markers.map((marker) => (
             <button
-              key={m.idx + m.text}
+              key={marker.idx + marker.text}
               onClick={() => {
-                seek(m.idx);
+                seek(marker.idx);
                 if (compact) window.scrollTo(0, 0);
               }}
             >
-              <em className={m.off ? "bad" : ""} />
-              {m.text}
-              <span>{time(frames[m.idx].Elapsed)} s</span>
+              <em className={marker.off ? "bad" : ""} />
+              {marker.text}
+              <span>{time(frames[marker.idx].Elapsed)} s</span>
               <ChevronRight />
             </button>
           ))}

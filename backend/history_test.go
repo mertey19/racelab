@@ -19,11 +19,11 @@ func TestHistoryKeepsWholeBatches(t *testing.T) {
 	ctx := t.Context()
 	ids := []string{"old", "in-flight", "sent-later", "ready", "active", "warmup", "first", "second", "recent"}
 	for i, id := range ids {
-		c := defaults()
+		cfg := defaults()
 		if i >= 5 && i <= 7 {
-			c.Group = "together"
+			cfg.Group = "together"
 		}
-		if err := create(ctx, db, id, c, 10); err != nil {
+		if err := create(ctx, db, id, cfg, 10); err != nil {
 			t.Fatal(err)
 		}
 		mustExec(t, db, "update experiments set created=to_timestamp($2),state='finished',result='{}' where id=$1", id, i+1)

@@ -3,7 +3,10 @@ import { useEffect, useState } from "react";
 import { api, type Frame } from "./model";
 
 const retainedFrames = 600;
-const sample = (f: Frame) => ({ ...f, Events: (f.Events ?? []).slice(-12) });
+const sample = (frame: Frame) => ({
+  ...frame,
+  Events: (frame.Events ?? []).slice(-12),
+});
 export function appendSample(previous: Frame[], next: Frame) {
   if (!next.ID) return [];
   const last = previous.at(-1);
@@ -17,11 +20,13 @@ export function appendSample(previous: Frame[], next: Frame) {
   return [...prefix, sample(next)];
 }
 export function mergeHistory(history: Frame[], recent: Frame[]) {
-  const id = recent.at(-1)?.ID;
-  const ordered = new Map<number, Frame>();
-  for (const f of history) if (f.ID === id) ordered.set(f.Seq, sample(f));
-  for (const f of recent) if (f.ID === id) ordered.set(f.Seq, f);
-  return Array.from(ordered.values())
+  const runId = recent.at(-1)?.ID;
+  const framesBySequence = new Map<number, Frame>();
+  for (const frame of history)
+    if (frame.ID === runId) framesBySequence.set(frame.Seq, sample(frame));
+  for (const frame of recent)
+    if (frame.ID === runId) framesBySequence.set(frame.Seq, frame);
+  return Array.from(framesBySequence.values())
     .sort((a, b) => a.Seq - b.Seq)
     .slice(-retainedFrames);
 }
@@ -37,89 +42,93 @@ export function shouldAcceptFrame(last: Frame | undefined, next: Frame) {
   );
 }
 export function useExperimentStream() {
-  const [f, set] = useState<Frame>(),
-    [online, connect] = useState(false),
-    [samples, save] = useState<Frame[]>([]);
+  const [liveFrame, setLiveFrame] = useState<Frame>(),
+    [online, setOnline] = useState(false),
+    [samples, setSamples] = useState<Frame[]>([]);
   useEffect(() => {
     let closed = false,
-      retry = 0,
-      ws: WebSocket,
-      timer: number,
-      observed: Frame | undefined;
-    let history: AbortController | undefined, poll: AbortController | undefined;
-    function update(next: Frame) {
-      if (closed || !shouldAcceptFrame(observed, next)) return;
-      const changed = observed?.ID !== next.ID;
-      observed = next;
-      set(next);
-      save((prev) => appendSample(prev, next));
-      if (!changed) return;
-      history?.abort();
+      retryCount = 0,
+      socket: WebSocket,
+      reconnectTimer: number,
+      lastFrame: Frame | undefined;
+    let historyRequest: AbortController | undefined,
+      pollRequest: AbortController | undefined;
+    function acceptFrame(next: Frame) {
+      if (closed || !shouldAcceptFrame(lastFrame, next)) return;
+      const runChanged = lastFrame?.ID !== next.ID;
+      lastFrame = next;
+      setLiveFrame(next);
+      setSamples((prev) => appendSample(prev, next));
+      if (!runChanged) return;
+      historyRequest?.abort();
       if (!next.ID || next.Seq <= 1) return;
       const controller = new AbortController();
-      history = controller;
+      historyRequest = controller;
       api<Frame[]>(
         "experiments/" + next.ID + "/replay",
         undefined,
         controller.signal,
       )
         .then((frames) => {
-          if (!controller.signal.aborted && observed?.ID === next.ID)
-            save((prev) => mergeHistory(frames, prev));
+          if (!controller.signal.aborted && lastFrame?.ID === next.ID)
+            setSamples((prev) => mergeHistory(frames, prev));
         })
         .catch((error) => {
           if (!controller.signal.aborted)
             console.warn("Trend history unavailable", error);
         });
     }
-    function open() {
+    function openSocket() {
       if (closed) return;
-      ws = new WebSocket(
+      socket = new WebSocket(
         (location.protocol === "https:" ? "wss://" : "ws://") +
           location.host +
           "/ws/v1/metrics",
       );
-      ws.onopen = () => {
+      socket.onopen = () => {
         if (closed) return;
-        poll?.abort();
-        connect(true);
-        retry = 0;
+        pollRequest?.abort();
+        setOnline(true);
+        retryCount = 0;
       };
-      ws.onmessage = (e) => {
+      socket.onmessage = (event) => {
         try {
-          update(JSON.parse(e.data));
+          acceptFrame(JSON.parse(event.data));
         } catch {
-          ws.close();
+          socket.close();
         }
       };
-      ws.onclose = () => {
+      socket.onclose = () => {
         if (closed) return;
-        connect(false);
-        timer = window.setTimeout(open, Math.min(10000, 500 * 2 ** retry++));
+        setOnline(false);
+        reconnectTimer = window.setTimeout(
+          openSocket,
+          Math.min(10000, 500 * 2 ** retryCount++),
+        );
       };
     }
-    open();
-    const interval = window.setInterval(async () => {
-      if (ws.readyState === WebSocket.OPEN || poll) return;
+    openSocket();
+    const pollTimer = window.setInterval(async () => {
+      if (socket.readyState === WebSocket.OPEN || pollRequest) return;
       const controller = new AbortController();
-      poll = controller;
+      pollRequest = controller;
       try {
         const next = await api<Frame>("metrics", undefined, controller.signal);
-        if (!controller.signal.aborted) update(next);
+        if (!controller.signal.aborted) acceptFrame(next);
       } catch {
-        if (!closed && !controller.signal.aborted) connect(false);
+        if (!closed && !controller.signal.aborted) setOnline(false);
       } finally {
-        poll = undefined;
+        pollRequest = undefined;
       }
     }, 1500);
     return () => {
       closed = true;
-      clearTimeout(timer);
-      clearInterval(interval);
-      history?.abort();
-      poll?.abort();
-      ws.close();
+      clearTimeout(reconnectTimer);
+      clearInterval(pollTimer);
+      historyRequest?.abort();
+      pollRequest?.abort();
+      socket.close();
     };
   }, []);
-  return { f, online, samples };
+  return { liveFrame, online, samples };
 }

@@ -13,17 +13,17 @@ import (
 // History maintenance tests must never operate on a developer's existing runs.
 func sandboxDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	p := testDB(t)
+	baseDB := testDB(t)
 	schema := pgx.Identifier{"lab_" + uuid.NewString()}.Sanitize()
-	if _, err := p.Exec(t.Context(), "create schema "+schema); err != nil {
+	if _, err := baseDB.Exec(t.Context(), "create schema "+schema); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if _, err := p.Exec(context.Background(), "drop schema "+schema+" cascade"); err != nil {
+		if _, err := baseDB.Exec(context.Background(), "drop schema "+schema+" cascade"); err != nil {
 			t.Error(err)
 		}
 	})
-	cfg := p.Config()
+	cfg := baseDB.Config()
 	cfg.ConnConfig.RuntimeParams["search_path"] = schema
 	db, err := pgxpool.NewWithConfig(t.Context(), cfg)
 	if err != nil {
@@ -45,9 +45,9 @@ func sandboxDB(t *testing.T) *pgxpool.Pool {
 	}
 	return db
 }
-func mustExec(t *testing.T, p *pgxpool.Pool, q string, args ...any) {
+func mustExec(t *testing.T, db *pgxpool.Pool, query string, args ...any) {
 	t.Helper()
-	if _, err := p.Exec(t.Context(), q, args...); err != nil {
+	if _, err := db.Exec(t.Context(), query, args...); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -93,24 +93,24 @@ func TestRecoveryAndLateSettlement(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var n int
-	if err := db.QueryRow(ctx, "select count(*) from experiments where state='ready'").Scan(&n); err != nil || n != 1 {
-		t.Fatal(n, err)
+	var readyCount int
+	if err := db.QueryRow(ctx, "select count(*) from experiments where state='ready'").Scan(&readyCount); err != nil || readyCount != 1 {
+		t.Fatal(readyCount, err)
 	}
 	load := func(id string) Frame {
-		var f Frame
+		var frame Frame
 		err := db.QueryRow(ctx, `select result from experiments e where id=$1 and pause_until is null
-           and state='interrupted' and result=(select frame from snapshots where id=e.id order by seq desc limit 1)`, id).Scan(&f)
+           and state='interrupted' and result=(select frame from snapshots where id=e.id order by seq desc limit 1)`, id).Scan(&frame)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return f
+		return frame
 	}
-	if f := load("early"); f.Seq != 1 || len(f.Nodes) != 3 || f.Remaining != 10 || f.Completed != 0 {
-		t.Fatal(f)
+	if frame := load("early"); frame.Seq != 1 || len(frame.Nodes) != 3 || frame.Remaining != 10 || frame.Completed != 0 {
+		t.Fatal(frame)
 	}
-	if f := load("late"); f.Seq != 9 || f.Completed != 31 || f.Pending != 1 || f.Confirmed != 1 || f.Remaining != 9 || f.Nodes[0].Active != 0 || f.Fault != "" {
-		t.Fatal(f)
+	if frame := load("late"); frame.Seq != 9 || frame.Completed != 31 || frame.Pending != 1 || frame.Confirmed != 1 || frame.Remaining != 9 || frame.Nodes[0].Active != 0 || frame.Fault != "" {
+		t.Fatal(frame)
 	}
 	mustExec(t, db, "update outbox set outcome='confirmed',finished=now(),sent=true where id='late'")
 	for range 2 {
@@ -118,7 +118,7 @@ func TestRecoveryAndLateSettlement(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if f := load("late"); f.Seq != 10 || f.Pending != 0 || f.Processed != 1 || f.Completed != 31 || f.Confirmed != 1 {
-		t.Fatal(f)
+	if frame := load("late"); frame.Seq != 10 || frame.Pending != 0 || frame.Processed != 1 || frame.Completed != 31 || frame.Confirmed != 1 {
+		t.Fatal(frame)
 	}
 }

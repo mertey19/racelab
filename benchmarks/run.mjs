@@ -83,12 +83,14 @@ export function configurations({ Defaults, Limit }, args) {
 function stats(values) {
   const sorted = [...values].sort((a, b) => a - b);
   const n = sorted.length;
-  const mean = sorted.reduce((sum, v) => sum + v, 0) / n;
-  const quantile = (p) => sorted[Math.ceil(p * n) - 1];
+  const mean = sorted.reduce((sum, value) => sum + value, 0) / n;
+  const quantile = (percentile) => sorted[Math.ceil(percentile * n) - 1];
   return {
     n,
     mean,
-    sd: Math.sqrt(sorted.reduce((sum, v) => sum + (v - mean) ** 2, 0) / n),
+    sd: Math.sqrt(
+      sorted.reduce((sum, value) => sum + (value - mean) ** 2, 0) / n,
+    ),
     median: (sorted[Math.floor((n - 1) / 2)] + sorted[Math.floor(n / 2)]) / 2,
     p95: quantile(0.95),
     p99: quantile(0.99),
@@ -151,10 +153,10 @@ function revision() {
 }
 function schedule(variants) {
   const configs = variants
-    .filter((c) => c.Warmup > 0)
-    .map((c) => ({
-      ...c,
-      Seconds: c.Warmup,
+    .filter((config) => config.Warmup > 0)
+    .map((config) => ({
+      ...config,
+      Seconds: config.Warmup,
       Total: 100000,
       Variant: "warmup",
     }));
@@ -183,27 +185,30 @@ export async function runBenchmark(args, options = {}) {
     for (const [i, id] of IDs.entries()) {
       current = id;
       if (!plan[i]) throw Error("Incorrect number of experiments");
-      const { Events, ...f } = await poll(id, plan[i], options);
-      rows.push(f);
+      const { Events, ...resultFrame } = await poll(id, plan[i], options);
+      rows.push(resultFrame);
       options.log?.(
-        f.ID,
-        f.Config?.Method,
-        f.Config?.Variant,
-        f.State,
-        f.Completed,
-        f.Confirmed,
-        f.Oversold,
-        f.Errors,
-        f.RPS,
-        f.P95,
+        resultFrame.ID,
+        resultFrame.Config?.Method,
+        resultFrame.Config?.Variant,
+        resultFrame.State,
+        resultFrame.Completed,
+        resultFrame.Confirmed,
+        resultFrame.Oversold,
+        resultFrame.Errors,
+        resultFrame.RPS,
+        resultFrame.P95,
       );
-      if (["failed", "interrupted", "stopped"].includes(f.State))
-        throw Error(id + " " + f.State + " " + (f.Error || ""));
-      if (f.State === "partial") error = "Partial measurement in " + id;
+      if (["failed", "interrupted", "stopped"].includes(resultFrame.State))
+        throw Error(
+          id + " " + resultFrame.State + " " + (resultFrame.Error || ""),
+        );
+      if (resultFrame.State === "partial")
+        error = "Partial measurement in " + id;
     }
     if (IDs.length !== plan.length) throw Error("Missing experiments in batch");
-  } catch (e) {
-    error = e.message;
+  } catch (runError) {
+    error = runError.message;
     if (options.signal?.aborted && current) {
       try {
         await request(

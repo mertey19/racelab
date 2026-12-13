@@ -17,8 +17,8 @@ import (
 )
 
 func (g *gateway) batch(w http.ResponseWriter, r *http.Request) {
-	var list []Config
-	if e := decode(w, r, &list); e != nil || len(list) < 1 || len(list) > 2 {
+	var variants []Config
+	if err := decode(w, r, &variants); err != nil || len(variants) < 1 || len(variants) > 2 {
 		fail(w, 400, errors.New("supply one or two configurations"))
 		return
 	}
@@ -29,70 +29,70 @@ func (g *gateway) batch(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, errors.New("another batch is running"))
 		return
 	}
-	for _, c := range list {
-		if e := c.validate(); e != nil {
-			fail(w, 400, e)
+	for _, cfg := range variants {
+		if err := cfg.validate(); err != nil {
+			fail(w, 400, err)
 			return
 		}
 	}
 	group := uuid.NewString()
-	var ids []string
-	var configs []Config
-	for i := -1; i < list[0].Repeat; i++ {
-		order := list
-		if r.URL.Query().Get("order") == "balanced" && i%2 == 1 {
-			order = slices.Clone(list)
+	var runIDs []string
+	var runConfigs []Config
+	for repetition := -1; repetition < variants[0].Repeat; repetition++ {
+		order := variants
+		if r.URL.Query().Get("order") == "balanced" && repetition%2 == 1 {
+			order = slices.Clone(variants)
 			slices.Reverse(order)
 		}
-		for _, c := range order {
-			c.Group = group
-			if e := c.validate(); e != nil {
-				fail(w, 400, e)
+		for _, cfg := range order {
+			cfg.Group = group
+			if err := cfg.validate(); err != nil {
+				fail(w, 400, err)
 				return
 			}
-			if i < 0 {
-				if c.Warmup == 0 || c.Barrier {
+			if repetition < 0 {
+				if cfg.Warmup == 0 || cfg.Barrier {
 					continue
 				}
-				warm := c
-				warm.Seconds = c.Warmup
-				warm.Variant = "warmup"
-				warm.Total = 100000
-				id, e := g.prepare(r.Context(), warm)
-				if e != nil {
-					fail(w, 400, e)
+				warmup := cfg
+				warmup.Seconds = cfg.Warmup
+				warmup.Variant = "warmup"
+				warmup.Total = 100000
+				id, err := g.prepare(r.Context(), warmup)
+				if err != nil {
+					fail(w, 400, err)
 					return
 				}
-				ids = append(ids, id)
-				configs = append(configs, warm)
+				runIDs = append(runIDs, id)
+				runConfigs = append(runConfigs, warmup)
 				continue
 			}
-			id, e := g.prepare(r.Context(), c)
-			if e != nil {
-				fail(w, 400, e)
+			id, err := g.prepare(r.Context(), cfg)
+			if err != nil {
+				fail(w, 400, err)
 				return
 			}
-			ids = append(ids, id)
-			configs = append(configs, c)
+			runIDs = append(runIDs, id)
+			runConfigs = append(runConfigs, cfg)
 		}
 	}
-	if len(ids) == 0 {
+	if len(runIDs) == 0 {
 		fail(w, 400, errors.New("empty batch"))
 		return
 	}
-	if err := g.launch(ids, configs); err != nil {
+	if err := g.launch(runIDs, runConfigs); err != nil {
 		fail(w, 409, err)
 		return
 	}
-	respond(w, 202, map[string]any{"Group": group, "IDs": ids})
+	respond(w, 202, map[string]any{"Group": group, "IDs": runIDs})
 }
 func (g *gateway) action(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	action := chi.URLParam(r, "action")
-	var c Config
+	var cfg Config
 	var state string
-	if e := g.db.QueryRow(r.Context(), "select config,state from experiments where id=$1", id).Scan(&c, &state); e != nil {
-		fail(w, 404, e)
+	if err := g.db.QueryRow(r.Context(), "select config,state from experiments where id=$1", id).Scan(&cfg, &state); err != nil {
+		fail(w, 404, err)
 		return
 	}
 	switch action {
@@ -101,23 +101,23 @@ func (g *gateway) action(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, errors.New("reset to a new ID before restarting"))
 			return
 		}
-		if e := g.launch([]string{id}, []Config{c}); e != nil {
-			fail(w, 409, e)
+		if err := g.launch([]string{id}, []Config{cfg}); err != nil {
+			fail(w, 409, err)
 			return
 		}
 	case "stop":
-		x := g.current()
-		if x == nil || x.ID != id {
+		active := g.current()
+		if active == nil || active.ID != id {
 			fail(w, 409, errors.New("no matching workload"))
 			return
 		}
-		x.cancel()
+		active.cancel()
 	case "reset":
-		c.Group = ""
-		var e error
-		id, e = g.prepare(r.Context(), c)
-		if e != nil {
-			fail(w, 400, e)
+		cfg.Group = ""
+		var err error
+		id, err = g.prepare(r.Context(), cfg)
+		if err != nil {
+			fail(w, 400, err)
 			return
 		}
 	default:
@@ -127,42 +127,42 @@ func (g *gateway) action(w http.ResponseWriter, r *http.Request) {
 	respond(w, 202, map[string]string{"ID": id})
 }
 func (g *gateway) reservation(w http.ResponseWriter, r *http.Request) {
-	var in input
-	if e := decode(w, r, &in); e != nil || len(in.Key) == 0 || len(in.Key) > 128 {
+	var reservation input
+	if err := decode(w, r, &reservation); err != nil || len(reservation.Key) == 0 || len(reservation.Key) > 128 {
 		fail(w, 400, errors.New("supply ID and Key (1–128 bytes)"))
 		return
 	}
-	x := g.current()
-	if x == nil || x.ID != in.ID || x.Config.Barrier {
+	active := g.current()
+	if active == nil || active.ID != reservation.ID || active.Config.Barrier {
 		fail(w, 409, errors.New("inactive experiment"))
 		return
 	}
-	x.Lock()
-	if x.closed || x.State != "running" || x.issued.Load() >= int64(x.Config.Total) || x.inFlight >= x.Config.Users {
-		x.Unlock()
+	active.Lock()
+	if active.closed || active.State != "running" || active.issued.Load() >= int64(active.Config.Total) || active.inFlight >= active.Config.Users {
+		active.Unlock()
 		fail(w, 429, errors.New("workload cap reached"))
 		return
 	}
-	x.issued.Add(1)
-	x.inFlight++
-	x.pending.Add(1)
-	defer func() { x.Lock(); x.inFlight--; x.Unlock(); x.pending.Done() }()
-	x.Unlock()
-	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(x.Config.Timeout)*time.Millisecond)
+	active.issued.Add(1)
+	active.inFlight++
+	active.pending.Add(1)
+	defer func() { active.Lock(); active.inFlight--; active.Unlock(); active.pending.Done() }()
+	active.Unlock()
+	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(active.Config.Timeout)*time.Millisecond)
 	defer cancel()
-	status, out := g.dispatch(ctx, x, in.Key, r.Header.Get("X-Request-ID"), in.Read)
-	respond(w, status, out)
+	status, event := g.dispatch(ctx, active, reservation.Key, r.Header.Get("X-Request-ID"), reservation.Read)
+	respond(w, status, event)
 }
 func (g *gateway) chaos(w http.ResponseWriter, r *http.Request) {
-	x := g.current()
-	if x == nil {
+	active := g.current()
+	if active == nil {
 		fail(w, 409, errors.New("no experiment"))
 		return
 	}
-	c := x.Config
-	c.Fault = ""
+	cfg := active.Config
+	cfg.Fault = ""
 	if chi.URLParam(r, "action") == "inject" {
-		if err := decode(w, r, &c); err != nil || c.Fault == "" || c.Target >= x.Config.Instances || c.validate() != nil {
+		if err := decode(w, r, &cfg); err != nil || cfg.Fault == "" || cfg.Target >= active.Config.Instances || cfg.validate() != nil {
 			fail(w, 400, errors.New("invalid fault"))
 			return
 		}
@@ -170,22 +170,22 @@ func (g *gateway) chaos(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, errors.New("unknown action"))
 		return
 	}
-	if e := g.fault(r.Context(), x, c.Fault, c.Target, c.Delay, c.Probability, c.FaultFor); e != nil {
-		fail(w, 409, e)
+	if err := g.fault(r.Context(), active, cfg.Fault, cfg.Target, cfg.Delay, cfg.Probability, cfg.FaultFor); err != nil {
+		fail(w, 409, err)
 		return
 	}
 	respond(w, 200, g.snapshot())
 }
 
 func (g *gateway) list(w http.ResponseWriter, r *http.Request, query string, args ...any) {
-	rows, e := g.db.Query(r.Context(), query, args...)
-	if e != nil {
-		fail(w, 500, e)
+	rows, err := g.db.Query(r.Context(), query, args...)
+	if err != nil {
+		fail(w, 500, err)
 		return
 	}
-	data, e := pgx.CollectRows(rows, pgx.RowTo[json.RawMessage])
-	if e != nil {
-		fail(w, 500, e)
+	data, err := pgx.CollectRows(rows, pgx.RowTo[json.RawMessage])
+	if err != nil {
+		fail(w, 500, err)
 		return
 	}
 	respond(w, 200, data)
@@ -204,45 +204,45 @@ func (g *gateway) details(w http.ResponseWriter, r *http.Request) {
 		g.list(w, r, "select frame from snapshots where id=$1 order by seq limit 600", id)
 		return
 	}
-	if x := g.current(); x != nil && x.ID == id {
-		f := x.frame()
+	if active := g.current(); active != nil && active.ID == id {
+		frame := active.frame()
 		if chi.URLParam(r, "section") == "events" {
-			respond(w, 200, f.Events)
+			respond(w, 200, frame.Events)
 		} else {
-			respond(w, 200, f)
+			respond(w, 200, frame)
 		}
 		return
 	}
 	var data json.RawMessage
-	if e := g.db.QueryRow(r.Context(), "select coalesce(result,jsonb_build_object('ID',id,'Config',config,'State',state)) from experiments where id=$1", id).Scan(&data); e != nil {
-		fail(w, 404, e)
+	if err := g.db.QueryRow(r.Context(), "select coalesce(result,jsonb_build_object('ID',id,'Config',config,'State',state)) from experiments where id=$1", id).Scan(&data); err != nil {
+		fail(w, 404, err)
 		return
 	}
 	if chi.URLParam(r, "section") == "events" {
-		var f Frame
-		if e := json.Unmarshal(data, &f); e != nil {
-			fail(w, 500, e)
+		var frame Frame
+		if err := json.Unmarshal(data, &frame); err != nil {
+			fail(w, 500, err)
 			return
 		}
-		respond(w, 200, f.Events)
+		respond(w, 200, frame.Events)
 		return
 	}
 	respond(w, 200, data)
 }
 func (g *gateway) routes() http.Handler {
-	r := chi.NewRouter()
-	r.Use(headers)
-	r.Get("/ws/v1/{stream}", g.stream)
-	r.Get("/metrics", func(w http.ResponseWriter, r *http.Request) {
-		f := g.snapshot()
+	router := chi.NewRouter()
+	router.Use(headers)
+	router.Get("/ws/v1/{stream}", g.stream)
+	router.Get("/metrics", func(w http.ResponseWriter, r *http.Request) {
+		frame := g.snapshot()
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-		fmt.Fprintf(w, "racelab_requests %d\nracelab_rps %f\nracelab_p95_ms %f\nracelab_errors %d\nracelab_queue_pending %d\nracelab_confirmed %d\nracelab_oversold %d\n", f.Completed, f.Current, f.P95, f.Errors, f.Pending, f.Confirmed, f.Oversold)
+		fmt.Fprintf(w, "racelab_requests %d\nracelab_rps %f\nracelab_p95_ms %f\nracelab_errors %d\nracelab_queue_pending %d\nracelab_confirmed %d\nracelab_oversold %d\n", frame.Completed, frame.Current, frame.P95, frame.Errors, frame.Pending, frame.Confirmed, frame.Oversold)
 		g.liveResources(w)
 	})
-	r.Route("/api/v1", func(r chi.Router) {
-		r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
-			if e := g.db.Ping(r.Context()); e != nil {
-				fail(w, 503, e)
+	router.Route("/api/v1", func(api chi.Router) {
+		api.Get("/health", func(w http.ResponseWriter, r *http.Request) {
+			if err := g.db.Ping(r.Context()); err != nil {
+				fail(w, 503, err)
 				return
 			}
 			status := 200
@@ -253,64 +253,64 @@ func (g *gateway) routes() http.Handler {
 			respond(w, status, map[string]any{"Apps": up, "Limit": limit(), "Defaults": defaults(), "Queue": g.queue, "Redis": g.cache != nil})
 		})
 		for _, path := range []string{"/metrics", "/topology", "/services", "/traces"} {
-			r.Get(path, func(w http.ResponseWriter, r *http.Request) {
-				f := g.snapshot()
+			api.Get(path, func(w http.ResponseWriter, r *http.Request) {
+				frame := g.snapshot()
 				switch path {
 				case "/services":
-					respond(w, 200, f.Nodes)
+					respond(w, 200, frame.Nodes)
 				case "/traces":
-					respond(w, 200, f.Events)
+					respond(w, 200, frame.Events)
 				default:
-					respond(w, 200, f)
+					respond(w, 200, frame)
 				}
 			})
 		}
-		for _, p := range []string{"/experiments", "/comparisons", "/benchmarks"} {
-			r.Get(p, g.history)
+		for _, path := range []string{"/experiments", "/comparisons", "/benchmarks"} {
+			api.Get(path, g.history)
 		}
-		r.Post("/benchmarks", g.batch)
-		r.Post("/experiments", func(w http.ResponseWriter, r *http.Request) {
-			c := defaults()
-			if e := decode(w, r, &c); e != nil {
-				fail(w, 400, e)
+		api.Post("/benchmarks", g.batch)
+		api.Post("/experiments", func(w http.ResponseWriter, r *http.Request) {
+			cfg := defaults()
+			if err := decode(w, r, &cfg); err != nil {
+				fail(w, 400, err)
 				return
 			}
-			id, e := g.prepare(r.Context(), c)
-			if e != nil {
-				fail(w, 400, e)
+			id, err := g.prepare(r.Context(), cfg)
+			if err != nil {
+				fail(w, 400, err)
 				return
 			}
 			respond(w, 201, map[string]string{"ID": id})
 		})
-		r.Get("/experiments/{id}", g.details)
-		r.Get("/experiments/{id}/{section:events|results|replay}", g.details)
-		r.Post("/experiments/{id}/{action}", g.action)
-		r.Post("/reservations", g.reservation)
-		r.Get("/workers", func(w http.ResponseWriter, r *http.Request) {
+		api.Get("/experiments/{id}", g.details)
+		api.Get("/experiments/{id}/{section:events|results|replay}", g.details)
+		api.Post("/experiments/{id}/{action}", g.action)
+		api.Post("/reservations", g.reservation)
+		api.Get("/workers", func(w http.ResponseWriter, r *http.Request) {
 			g.list(w, r, "select jsonb_build_object('token',token,'outcome',outcome,'created',created,'finished',finished,'worker_ms',worker_ms,'traceparent',traceparent) from outbox where id=$1 order by created desc limit 50 offset $2", r.URL.Query().Get("id"), offset(r))
 		})
-		r.Get("/reservations", func(w http.ResponseWriter, r *http.Request) {
+		api.Get("/reservations", func(w http.ResponseWriter, r *http.Request) {
 			g.list(w, r, "select to_jsonb(r) from reservations r where id=$1 order by booked limit 50 offset $2", r.URL.Query().Get("id"), offset(r))
 		})
-		r.Post("/chaos/{action}", g.chaos)
+		api.Post("/chaos/{action}", g.chaos)
 	})
-	return r
+	return router
 }
 func headers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if origin := r.Header.Get("Origin"); origin != "" {
-			u, e := url.Parse(origin)
-			if e != nil || u.Host != r.Host {
+			originURL, err := url.Parse(origin)
+			if err != nil || originURL.Host != r.Host {
 				fail(w, 403, errors.New("origin mismatch"))
 				return
 			}
 		}
-		id := r.Header.Get("X-Request-ID")
-		if id == "" || len(id) > 128 {
-			id = uuid.NewString()
-			r.Header.Set("X-Request-ID", id)
+		requestID := r.Header.Get("X-Request-ID")
+		if requestID == "" || len(requestID) > 128 {
+			requestID = uuid.NewString()
+			r.Header.Set("X-Request-ID", requestID)
 		}
-		w.Header().Set("X-Request-ID", id)
+		w.Header().Set("X-Request-ID", requestID)
 		w.Header().Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})

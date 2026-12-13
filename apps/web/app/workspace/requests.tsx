@@ -15,11 +15,12 @@ export function Requests({
   open: (name: string) => void;
   details: () => void;
 }) {
-  const [selected, choose] = useState("");
-  const events = frame.Events.filter((e) => e.Node && e.Code)
+  const [selectedRequestId, setSelectedRequestId] = useState("");
+  const events = frame.Events.filter((event) => event.Node && event.Code)
     .slice(-12)
     .reverse();
-  const entry = events.find((e) => e.RequestID === selected) ?? events[0];
+  const entry =
+    events.find((event) => event.RequestID === selectedRequestId) ?? events[0];
   const durations = entry
     ? [entry.Duration, entry.App, entry.Cache, entry.DB]
     : [];
@@ -45,39 +46,40 @@ export function Requests({
             <thead>
               <tr>
                 {["Time", "Instance", "Key", "HTTP", "Result", "Duration"].map(
-                  (h) => (
-                    <th key={h}>{h}</th>
+                  (heading) => (
+                    <th key={heading}>{heading}</th>
                   ),
                 )}
               </tr>
             </thead>
             <tbody>
-              {events.map((e, i) => (
+              {events.map((event, i) => (
                 <tr
-                  key={e.RequestID || i}
-                  className={e === entry ? "chosen" : ""}
+                  key={event.RequestID || i}
+                  className={event === entry ? "chosen" : ""}
                   tabIndex={0}
-                  onClick={() => choose(e.RequestID)}
-                  onKeyDown={(k) => {
-                    if (k.key === "Enter") choose(e.RequestID);
+                  onClick={() => setSelectedRequestId(event.RequestID)}
+                  onKeyDown={(keyEvent) => {
+                    if (keyEvent.key === "Enter")
+                      setSelectedRequestId(event.RequestID);
                   }}
                 >
-                  <td>{e.At.slice(11, 23)}</td>
-                  <td>{e.Node}</td>
-                  <td>{e.Key}</td>
+                  <td>{event.At.slice(11, 23)}</td>
+                  <td>{event.Node}</td>
+                  <td>{event.Key}</td>
                   <td>
-                    <span className={"s" + e.Code}>{e.Code}</span>
+                    <span className={"s" + event.Code}>{event.Code}</span>
                   </td>
-                  <td>{e.Message}</td>
-                  <td>{fixed(e.Duration)} ms</td>
+                  <td>{event.Message}</td>
+                  <td>{fixed(event.Duration)} ms</td>
                 </tr>
               ))}
             </tbody>
           </table>
           {!events.length && (
             <div className="log-fallback">
-              {frame.Events.slice(-10).map((e, i) => (
-                <p key={i}>{e.Message}</p>
+              {frame.Events.slice(-10).map((event, i) => (
+                <p key={i}>{event.Message}</p>
               ))}
               <button className="border" onClick={details}>
                 View all events
@@ -99,15 +101,15 @@ export function Requests({
           </p>
           <Values
             rows={["Total time", "Application", "Redis", "PostgreSQL"].map(
-              (k, i) => [k, fixed(durations[i], 3) + " ms"],
+              (label, i) => [label, fixed(durations[i], 3) + " ms"],
             )}
           />
           <div className="trace">
             <svg viewBox="0 0 270 121">
-              {["Total", "App", "Redis", "SQL"].map((k, i) => (
-                <g key={k}>
+              {["Total", "App", "Redis", "SQL"].map((label, i) => (
+                <g key={label}>
                   <text x="1" y={17 + 31 * i} className="tick">
-                    {k}
+                    {label}
                   </text>
                   <rect
                     x="58"

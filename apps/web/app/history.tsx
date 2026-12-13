@@ -4,62 +4,64 @@ import { api, type Frame, type HistoryRow } from "./model";
 import { Report } from "./report";
 
 export function useReplay() {
-  const [frames, replay] = useState<Frame[]>([]),
-    [pos, jump] = useState(0),
-    [playing, play] = useState(false),
-    [speed, adjust] = useState(1);
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  const [replayFrames, setReplayFrames] = useState<Frame[]>([]),
+    [frameIndex, setFrameIndex] = useState(0),
+    [playing, setPlaying] = useState(false),
+    [speed, setSpeed] = useState(1);
+  const replayRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => replayRequest.current?.abort(), []);
   useEffect(() => {
-    if (!playing || !frames[pos]) return;
-    const t = setTimeout(
+    if (!playing || !replayFrames[frameIndex]) return;
+    const playbackTimer = setTimeout(
       () => {
-        if (pos >= frames.length - 1) play(false);
-        else jump(pos + 1);
+        if (frameIndex >= replayFrames.length - 1) setPlaying(false);
+        else setFrameIndex(frameIndex + 1);
       },
       Math.max(
         50,
-        (1000 * ((frames[pos + 1]?.Elapsed ?? 0) - frames[pos].Elapsed)) /
+        (1000 *
+          ((replayFrames[frameIndex + 1]?.Elapsed ?? 0) -
+            replayFrames[frameIndex].Elapsed)) /
           speed,
       ),
     );
-    return () => clearTimeout(t);
-  }, [playing, pos, frames, speed]);
+    return () => clearTimeout(playbackTimer);
+  }, [playing, frameIndex, replayFrames, speed]);
 
   function closeReplay() {
-    request.current?.abort();
-    replay([]);
-    jump(0);
-    play(false);
+    replayRequest.current?.abort();
+    setReplayFrames([]);
+    setFrameIndex(0);
+    setPlaying(false);
   }
   async function loadReplay(id: string, onOpen: () => void) {
-    request.current?.abort();
+    replayRequest.current?.abort();
     const controller = new AbortController();
-    request.current = controller;
+    replayRequest.current = controller;
     try {
-      const data = await api<Frame[]>(
+      const loadedFrames = await api<Frame[]>(
         "experiments/" + id + "/replay",
         undefined,
         controller.signal,
       );
       if (controller.signal.aborted) return;
-      if (!data.length) throw Error("No retained frames");
-      request.current = null;
+      if (!loadedFrames.length) throw Error("No retained frames");
+      replayRequest.current = null;
       onOpen();
-      replay(data);
+      setReplayFrames(loadedFrames);
     } catch (error) {
       if (!controller.signal.aborted) throw error;
     }
   }
   return {
-    frames,
-    replay,
-    pos,
-    jump,
+    replayFrames,
+    setReplayFrames,
+    frameIndex,
+    setFrameIndex,
     playing,
-    play,
+    setPlaying,
     speed,
-    adjust,
+    setSpeed,
     loadReplay,
     closeReplay,
   };
@@ -71,7 +73,7 @@ export function HistoryPanel({
   openReplay,
   reset,
   offset,
-  change,
+  onOffsetChange,
 }: {
   entries: HistoryRow[];
   ready: boolean;
@@ -79,7 +81,7 @@ export function HistoryPanel({
   openReplay: (id: string) => void;
   reset: (id: string) => void;
   offset: number;
-  change: (offset: number) => void;
+  onOffsetChange: (offset: number) => void;
 }) {
   return (
     <>
@@ -88,34 +90,34 @@ export function HistoryPanel({
         Each intermediate snapshot keeps up to 12 events.
       </p>
       {!entries.length && <p>No saved runs on this page.</p>}
-      {entries.map((r) => (
-        <details key={r.ID}>
+      {entries.map((entry) => (
+        <details key={entry.ID}>
           <summary>
-            {new Date(r.Created).toLocaleString()} · {r.Config.Name} ·{" "}
-            {r.Config.Method} · {r.State}
+            {new Date(entry.Created).toLocaleString()} · {entry.Config.Name} ·{" "}
+            {entry.Config.Method} · {entry.State}
           </summary>
-          {r.Result && (
+          {entry.Result && (
             <>
               <div className="row">
-                <button disabled={pending} onClick={() => openReplay(r.ID)}>
+                <button disabled={pending} onClick={() => openReplay(entry.ID)}>
                   Replay
                 </button>
-                <button disabled={!ready} onClick={() => reset(r.ID)}>
+                <button disabled={!ready} onClick={() => reset(entry.ID)}>
                   Reset and run again
                 </button>
               </div>
-              <Report rows={[r.Result]} />
+              <Report rows={[entry.Result]} />
             </>
           )}
         </details>
       ))}
       <div className="row">
-        <button disabled={!offset} onClick={() => change(offset - 50)}>
+        <button disabled={!offset} onClick={() => onOffsetChange(offset - 50)}>
           Previous
         </button>
         <button
           disabled={entries.length < 50}
-          onClick={() => change(offset + 50)}
+          onClick={() => onOffsetChange(offset + 50)}
         >
           Next
         </button>

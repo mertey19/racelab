@@ -50,7 +50,7 @@ const blue = "#609fff",
   teal = "#22d3ee",
   purple = "#a78bfa",
   red = "#f87171";
-function graph(f: Frame) {
+function graph(frame: Frame) {
   const units: Unit[] = [];
   function add(
     name: string,
@@ -59,94 +59,94 @@ function graph(f: Frame) {
     color: string,
     down = false,
   ) {
-    const u = { name, x, z, color: down ? red : color, down };
-    units.push(u);
-    return u;
+    const unit = { name, x, z, color: down ? red : color, down };
+    units.push(unit);
+    return unit;
   }
   const client = add("Clients", -8, 0, teal),
-    api = add("Gateway", -5.15, 0, blue),
-    lb = add("Balancer", -2.35, 0, blue);
-  const apps = f.Nodes.map((n, i) =>
+    gateway = add("Gateway", -5.15, 0, blue),
+    balancer = add("Balancer", -2.35, 0, blue);
+  const apps = frame.Nodes.map((node, i) =>
     add(
-      n.Name,
+      node.Name,
       0.9,
-      (i - (f.Nodes.length - 1) / 2) * 4.49,
-      n.P95 > 250 ? "#fbbf24" : blue,
-      !n.Healthy,
+      (i - (frame.Nodes.length - 1) / 2) * 4.49,
+      node.P95 > 250 ? "#fbbf24" : blue,
+      !node.Healthy,
     ),
   );
-  const redis = add("Redis", 4.6, -4.49, "#ff6e5d", f.Fault === "redis"),
-    pg = add("PostgreSQL", 4.6, 0, teal),
-    mq = add("RabbitMQ", 4.6, 4.49, purple),
-    worker = add("Workers", 8, 3, purple, f.Fault === "pause");
+  const redis = add("Redis", 4.6, -4.49, "#ff6e5d", frame.Fault === "redis"),
+    postgres = add("PostgreSQL", 4.6, 0, teal),
+    broker = add("RabbitMQ", 4.6, 4.49, purple),
+    worker = add("Workers", 8, 3, purple, frame.Fault === "pause");
   const links: Link[] = [];
-  function join(a: Unit, b: Unit, n: number) {
+  function join(a: Unit, b: Unit, flow: number) {
     links.push({
       a,
       b,
-      flow: a.down || b.down || !running(f) ? 0 : n,
+      flow: a.down || b.down || !running(frame) ? 0 : flow,
       color: a.down || b.down ? "#4a3744" : b.color,
     });
   }
-  const rate = f.Current;
-  join(client, api, rate);
-  join(api, lb, rate);
-  apps.forEach((a, i) => {
-    const sample = f.Events.filter((e) => e.Node === a.name);
-    join(lb, a, sample.length);
-    join(a, pg, sample.filter((e) => e.DB > 0).length);
-    if (f.Config.Cache || i === 0)
-      join(a, redis, sample.filter((e) => e.Cache > 0).length);
+  const rate = frame.Current;
+  join(client, gateway, rate);
+  join(gateway, balancer, rate);
+  apps.forEach((app, i) => {
+    const sample = frame.Events.filter((event) => event.Node === app.name);
+    join(balancer, app, sample.length);
+    join(app, postgres, sample.filter((event) => event.DB > 0).length);
+    if (frame.Config.Cache || i === 0)
+      join(app, redis, sample.filter((event) => event.Cache > 0).length);
   });
-  join(pg, mq, f.Config.Method === "queue" ? rate : 0);
-  join(mq, worker, f.Pending);
-  join(worker, pg, f.Pending);
+  join(postgres, broker, frame.Config.Method === "queue" ? rate : 0);
+  join(broker, worker, frame.Pending);
+  join(worker, postgres, frame.Pending);
   return { units, links };
 }
 type Graph = ReturnType<typeof graph>;
-function Device({ u, depth }: { u: Unit; depth: number }) {
+function Device({ unit, depth }: { unit: Unit; depth: number }) {
   const { selected, pick } = useView();
-  const [hover, set] = useState(false);
-  const c = u.color,
-    active = selected === u.name;
+  const [hover, setHover] = useState(false);
+  const color = unit.color,
+    active = selected === unit.name;
   return (
     <group
-      position={[u.x, 0, u.z]}
-      onPointerOver={(e) => {
-        e.stopPropagation();
-        set(true);
+      position={[unit.x, 0, unit.z]}
+      onPointerOver={(event) => {
+        event.stopPropagation();
+        setHover(true);
       }}
-      onPointerOut={() => set(false)}
-      onClick={(e) => {
-        e.stopPropagation();
-        pick(u.name);
+      onPointerOut={() => setHover(false)}
+      onClick={(event) => {
+        event.stopPropagation();
+        pick(unit.name);
       }}
     >
       <group scale={hover ? 0.95 : 0.885}>
         <Hardware
-          name={u.name}
+          name={unit.name}
           active={active || hover}
-          accent={c}
-          down={u.down}
+          accent={color}
+          down={unit.down}
           depth={depth}
         />
       </group>
       <Html center position={[0, 0, 1.65]} zIndexRange={[3, 0]}>
         <button
           className={"label " + (active ? "selected" : "")}
-          onClick={() => pick(u.name)}
+          onClick={() => pick(unit.name)}
         >
           <i
             style={{
-              background: u.down
+              background: unit.down
                 ? red
-                : u.name.startsWith("app-")
+                : unit.name.startsWith("app-")
                   ? "#34d399"
-                  : c,
+                  : color,
             }}
           />
-          {u.name}
-          {u.name === "RabbitMQ" && depth ? " · " + depth : ""}
+          {unit.name}
+          {unit.name === "RabbitMQ" && depth ? " · " + depth : ""}
         </button>
       </Html>
     </group>
@@ -167,10 +167,13 @@ function Packets({ links, paused }: { links: Link[]; paused: boolean }) {
     phase = useRef(0);
   const paths = useMemo(
     () =>
-      links.map((l) => ({
-        l,
-        curve: route(l),
-        tint: new THREE.Color(l.color).lerp(new THREE.Color("#ffffff"), 0.34),
+      links.map((link) => ({
+        link,
+        curve: route(link),
+        tint: new THREE.Color(link.color).lerp(
+          new THREE.Color("#ffffff"),
+          0.34,
+        ),
       })),
     [links],
   );
@@ -189,18 +192,18 @@ function Packets({ links, paused }: { links: Link[]; paused: boolean }) {
     }
     if (!ref.current) return;
     if (!paused) phase.current += dt * 0.63;
-    let n = 0;
-    for (const { l, curve, tint } of paths) {
-      const k = Math.min(4, Math.ceil(Math.sqrt(l.flow) * 0.52));
-      for (let j = 0; j < k; j++) {
-        curve.getPointAt((phase.current + j / k) % 1, obj.position);
+    let instanceIndex = 0;
+    for (const { link, curve, tint } of paths) {
+      const packetCount = Math.min(4, Math.ceil(Math.sqrt(link.flow) * 0.52));
+      for (let j = 0; j < packetCount; j++) {
+        curve.getPointAt((phase.current + j / packetCount) % 1, obj.position);
         obj.position.y = 0.072;
         obj.updateMatrix();
-        ref.current.setMatrixAt(n, obj.matrix);
-        ref.current.setColorAt(n++, tint);
+        ref.current.setMatrixAt(instanceIndex, obj.matrix);
+        ref.current.setColorAt(instanceIndex++, tint);
       }
     }
-    ref.current.count = n;
+    ref.current.count = instanceIndex;
     ref.current.instanceMatrix.needsUpdate = true;
     if (ref.current.instanceColor) ref.current.instanceColor.needsUpdate = true;
   });
@@ -229,21 +232,25 @@ function Rig({ focus, reset }: { focus?: Unit; reset: number }) {
     moving.current = true;
   }, [x, z, reset, zoom]);
   useFrame((_, dt) => {
-    const c = camera.current,
-      o = control.current;
-    if (!moving.current || !c || !o) return;
+    const activeCamera = camera.current,
+      controls = control.current;
+    if (!moving.current || !activeCamera || !controls) return;
     const delta = window.matchMedia("(prefers-reduced-motion: reduce)").matches
       ? 1
       : 1 - Math.exp(-9 * dt);
     const targetZoom = zoom * (focus ? 1.55 : 1);
-    c.position.lerp(eye, delta);
-    o.target.lerp(dest, delta);
-    c.zoom = THREE.MathUtils.lerp(c.zoom, targetZoom, delta);
-    c.updateProjectionMatrix();
-    o.update();
+    activeCamera.position.lerp(eye, delta);
+    controls.target.lerp(dest, delta);
+    activeCamera.zoom = THREE.MathUtils.lerp(
+      activeCamera.zoom,
+      targetZoom,
+      delta,
+    );
+    activeCamera.updateProjectionMatrix();
+    controls.update();
     if (
-      c.position.distanceTo(eye) < 0.008 &&
-      Math.abs(c.zoom - targetZoom) < 0.05
+      activeCamera.position.distanceTo(eye) < 0.008 &&
+      Math.abs(activeCamera.zoom - targetZoom) < 0.05
     )
       moving.current = false;
   });
@@ -283,14 +290,14 @@ const symbols: Record<string, typeof Server> = {
 function Plan({ units, links }: Graph) {
   const { pick, selected } = useView();
   const positions = new Map<string, [number, number]>();
-  const apps = units.filter((u) => u.name.startsWith("app-"));
-  units.forEach((u, i) => {
-    const j = apps.indexOf(u);
-    if (i < 3) positions.set(u.name, [16 + i * 34, 11]);
+  const apps = units.filter((unit) => unit.name.startsWith("app-"));
+  units.forEach((unit, i) => {
+    const j = apps.indexOf(unit);
+    if (i < 3) positions.set(unit.name, [16 + i * 34, 11]);
     else if (j !== -1)
-      positions.set(u.name, [50 + 34 * (j - (apps.length - 1) / 2), 40]);
-    else if (u.name === "Workers") positions.set(u.name, [50, 92]);
-    else positions.set(u.name, [16 + 34 * (i - apps.length - 3), 67]);
+      positions.set(unit.name, [50 + 34 * (j - (apps.length - 1) / 2), 40]);
+    else if (unit.name === "Workers") positions.set(unit.name, [50, 92]);
+    else positions.set(unit.name, [16 + 34 * (i - apps.length - 3), 67]);
   });
   return (
     <div className="plan">
@@ -316,18 +323,18 @@ function Plan({ units, links }: Graph) {
           );
         })}
       </svg>
-      {units.map((u) => {
-        const [x, y] = positions.get(u.name)!,
-          Icon = symbols[u.name] ?? Server;
+      {units.map((unit) => {
+        const [x, y] = positions.get(unit.name)!,
+          Icon = symbols[unit.name] ?? Server;
         return (
           <button
-            key={u.name}
-            onClick={() => pick(u.name)}
-            className={selected === u.name ? "selected" : ""}
+            key={unit.name}
+            onClick={() => pick(unit.name)}
+            className={selected === unit.name ? "selected" : ""}
             style={{ left: x + "%", top: y + "%" }}
           >
-            <Icon style={{ color: u.color }} />
-            {u.name}
+            <Icon style={{ color: unit.color }} />
+            {unit.name}
           </button>
         );
       })}
@@ -351,11 +358,11 @@ export default function Topology({
   inspectable: boolean;
 }) {
   const { selected, flat, toggle, fps } = useView();
-  const [held, hold] = useState<Frame | null>(null),
+  const [pausedFrame, setPausedFrame] = useState<Frame | null>(null),
     [focus, setFocus] = useState(""),
     [reset, setReset] = useState(0);
-  const f = held ?? frame;
-  const g = useMemo(() => graph(f), [f]);
+  const displayedFrame = pausedFrame ?? frame;
+  const topology = useMemo(() => graph(displayedFrame), [displayedFrame]);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (
@@ -365,7 +372,7 @@ export default function Topology({
     )
       toggle();
   }, [toggle]);
-  const plan = <Plan {...g} />;
+  const plan = <Plan {...topology} />;
   return (
     <section ref={root} className="map" id="topology">
       <div className="mapbar">
@@ -411,10 +418,10 @@ export default function Topology({
             </>
           )}
           <button
-            title={held ? "Resume visualization" : "Pause visualization"}
-            onClick={() => hold(held ? null : frame)}
+            title={pausedFrame ? "Resume visualization" : "Pause visualization"}
+            onClick={() => setPausedFrame(pausedFrame ? null : frame)}
           >
-            {held ? <Play /> : <Pause />}
+            {pausedFrame ? <Play /> : <Pause />}
           </button>
           <button
             title="Fullscreen"
@@ -436,7 +443,7 @@ export default function Topology({
             <Canvas dpr={[1, 1.5]} gl={{ antialias: true, alpha: true }}>
               <Rig
                 reset={reset}
-                focus={g.units.find((u) => u.name === focus)}
+                focus={topology.units.find((unit) => unit.name === focus)}
               />
               <ambientLight intensity={1.65} />
               <directionalLight position={[-3, 9, 6]} intensity={2.4} />
@@ -446,20 +453,24 @@ export default function Topology({
                 intensity={1.6}
               />
 
-              {g.links.map((l, i) => (
+              {topology.links.map((link, i) => (
                 <Line
                   key={i}
-                  points={route(l).getPoints(30)}
-                  color={l.color}
-                  lineWidth={l.flow ? 1.8 : 1.35}
+                  points={route(link).getPoints(30)}
+                  color={link.color}
+                  lineWidth={link.flow ? 1.8 : 1.35}
                   transparent
-                  opacity={l.flow ? 0.9 : 0.46}
+                  opacity={link.flow ? 0.9 : 0.46}
                 />
               ))}
-              {g.units.map((u) => (
-                <Device key={u.name} u={u} depth={f.Pending} />
+              {topology.units.map((unit) => (
+                <Device
+                  key={unit.name}
+                  unit={unit}
+                  depth={displayedFrame.Pending}
+                />
               ))}
-              <Packets links={g.links} paused={!!held} />
+              <Packets links={topology.links} paused={!!pausedFrame} />
             </Canvas>
           </Fallback>
         )}
@@ -479,7 +490,7 @@ export default function Topology({
         </span>
         <small>
           <Cable />
-          {held
+          {pausedFrame
             ? "Paused"
             : flat
               ? "Logical routes"
@@ -496,7 +507,9 @@ export default function Topology({
             }
           >
             Inspect{" "}
-            {g.units.some((u) => u.name === selected) ? selected : "Gateway"}
+            {topology.units.some((unit) => unit.name === selected)
+              ? selected
+              : "Gateway"}
             <ArrowDown />
           </button>
         )}

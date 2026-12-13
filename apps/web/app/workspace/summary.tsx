@@ -350,15 +350,17 @@ function RateChart({ frames, values, compact, issues }: Props) {
 }
 export function Summary(props: Props) {
   const { frames, values, issues, inspect, open } = props;
-  const end = frames.at(-1)!,
+  const latestFrame = frames.at(-1)!,
     issue = issues[0];
   const metrics = [
-    ["Total requests", num(end.Completed), ""],
-    ["Avg. throughput", fixed(end.RPS, 1), "req/s"],
-    ["P95 latency", fixed(end.P95), "ms"],
+    ["Total requests", num(latestFrame.Completed), ""],
+    ["Avg. throughput", fixed(latestFrame.RPS, 1), "req/s"],
+    ["P95 latency", fixed(latestFrame.P95), "ms"],
     [
       "Error rate",
-      end.Completed ? num((100 * end.Errors) / end.Completed, 2) + "%" : "—",
+      latestFrame.Completed
+        ? num((100 * latestFrame.Errors) / latestFrame.Completed, 2) + "%"
+        : "—",
       "",
     ],
   ];
@@ -366,10 +368,10 @@ export function Summary(props: Props) {
     <>
       <section className="analytics">
         <div className="mainTitle">
-          <h1>{running(end) ? "Live performance" : "Run summary"}</h1>
+          <h1>{running(latestFrame) ? "Live performance" : "Run summary"}</h1>
           <span>
             <Clock3 />
-            {time(end.Elapsed)} s
+            {time(latestFrame.Elapsed)} s
           </span>
         </div>
         <div className="stats">
@@ -388,10 +390,10 @@ export function Summary(props: Props) {
               Request rate<small>req/s</small>
             </h3>
             <div className="labels">
-              {end.Nodes.map((n, j) => (
-                <span key={n.Name}>
+              {latestFrame.Nodes.map((node, j) => (
+                <span key={node.Name}>
                   <em style={{ background: colors[j] }} />
-                  {n.Name}
+                  {node.Name}
                 </span>
               ))}
             </div>
@@ -436,24 +438,24 @@ export function Summary(props: Props) {
                   "Share",
                   "P95",
                   "Errors",
-                ].map((h) => (
-                  <th key={h}>{h}</th>
+                ].map((heading) => (
+                  <th key={heading}>{heading}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {end.Nodes.map((n, j) => (
+              {latestFrame.Nodes.map((node, j) => (
                 <tr
-                  key={n.Name}
+                  key={node.Name}
                   tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") open(n.Name);
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") open(node.Name);
                   }}
-                  onClick={() => open(n.Name)}
+                  onClick={() => open(node.Name)}
                 >
                   <td>
                     <em style={{ background: colors[j] }} />
-                    {n.Name}
+                    {node.Name}
                   </td>
                   <td>
                     <Mini
@@ -461,28 +463,31 @@ export function Summary(props: Props) {
                       color={colors[j]}
                     />
                   </td>
-                  <td>{num(n.Total)}</td>
+                  <td>{num(node.Total)}</td>
                   <td>
-                    {end.Completed
+                    {latestFrame.Completed
                       ? fixed(
-                          (100 * n.Total) /
+                          (100 * node.Total) /
                             Math.max(
-                              end.Completed,
-                              end.Nodes.reduce((a, x) => a + x.Total, 0),
+                              latestFrame.Completed,
+                              latestFrame.Nodes.reduce(
+                                (sum, instance) => sum + instance.Total,
+                                0,
+                              ),
                             ),
                           1,
                         ) + "%"
                       : "—"}
                   </td>
-                  <td>{fixed(n.P95)} ms</td>
-                  <td>{num(n.Failed)}</td>
+                  <td>{fixed(node.P95)} ms</td>
+                  <td>{num(node.Failed)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </section>
-      <Inventory run={end} />
+      <Inventory run={latestFrame} />
     </>
   );
 }

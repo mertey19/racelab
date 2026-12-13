@@ -44,32 +44,32 @@ func (m *processMonitor) run(ctx context.Context, shared bool) {
 
 // Resource readings follow the playhead. A completed run retains its last
 // observation even as the live Prometheus endpoint continues to change.
-func (g *gateway) sampleServices(x *run) {
+func (g *gateway) sampleServices(experiment *run) {
 	g.RLock()
 	defer g.RUnlock()
-	g.sampleLocked(x)
+	g.sampleLocked(experiment)
 }
 
-func (g *gateway) sampleLocked(x *run) {
-	x.Lock()
-	defer x.Unlock()
-	if x.State != "idle" && x.State != "running" && x.State != "draining" {
+func (g *gateway) sampleLocked(experiment *run) {
+	experiment.Lock()
+	defer experiment.Unlock()
+	if experiment.State != "idle" && experiment.State != "running" && experiment.State != "draining" {
 		return
 	}
-	x.Workers = g.workers
+	experiment.Workers = g.workers
 	if g.monitor != nil {
-		x.Gateway = g.monitor.latest.Load()
+		experiment.Gateway = g.monitor.latest.Load()
 	}
-	for i := range x.b.nodes {
-		x.b.nodes[i].Usage = g.probes[i].usage
+	for i := range experiment.balancer.nodes {
+		experiment.balancer.nodes[i].Usage = g.probes[i].usage
 	}
 }
 
-func writeUsage(w io.Writer, name string, u *Usage) {
-	if u == nil {
+func writeUsage(w io.Writer, name string, usage *Usage) {
+	if usage == nil {
 		return
 	}
-	fmt.Fprintf(w, "racelab_process_cpu_percent{service=%q} %.4f\nracelab_process_resident_bytes{service=%q} %d\n", name, u.CPUPercent, name, u.RSSBytes)
+	fmt.Fprintf(w, "racelab_process_cpu_percent{service=%q} %.4f\nracelab_process_resident_bytes{service=%q} %d\n", name, usage.CPUPercent, name, usage.RSSBytes)
 }
 func (g *gateway) liveResources(w io.Writer) {
 	g.RLock()
@@ -89,9 +89,9 @@ func (g *gateway) liveResources(w io.Writer) {
 			writeUsage(w, "gateway", current)
 		}
 	}
-	for i, p := range probes {
-		if p.usage != nil && !p.usage.Shared {
-			writeUsage(w, fmt.Sprintf("app-%02d", i+1), p.usage)
+	for i, probe := range probes {
+		if probe.usage != nil && !probe.usage.Shared {
+			writeUsage(w, fmt.Sprintf("app-%02d", i+1), probe.usage)
 		}
 	}
 }

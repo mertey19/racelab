@@ -9,38 +9,38 @@ import (
 	"github.com/google/uuid"
 )
 
-func (g *gateway) prepare(ctx context.Context, c Config) (string, error) {
-	if err := c.validate(); err != nil {
+func (g *gateway) prepare(ctx context.Context, cfg Config) (string, error) {
+	if err := cfg.validate(); err != nil {
 		return "", err
 	}
-	if c.Method == "queue" && !g.queue {
+	if cfg.Method == "queue" && !g.queue {
 		return "", errors.New("RabbitMQ integration disabled")
 	}
-	if c.Cache && g.cache == nil {
+	if cfg.Cache && g.cache == nil {
 		return "", errors.New("Redis integration disabled")
 	}
 	id := uuid.NewString()
-	return id, create(ctx, g.db, id, c, c.Stock)
+	return id, create(ctx, g.db, id, cfg, cfg.Stock)
 }
 func (g *gateway) activate(ctx context.Context, id string, cfg Config, cancel context.CancelFunc) (*run, error) {
 	// Do not expose a run to external callers until PostgreSQL grants the claim.
-	claim, done := context.WithTimeout(ctx, 5*time.Second)
-	defer done()
-	tag, err := g.db.Exec(claim, "update experiments set state='running' where id=$1 and state='ready'", id)
+	claimCtx, cancelClaim := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelClaim()
+	tag, err := g.db.Exec(claimCtx, "update experiments set state='running' where id=$1 and state='ready'", id)
 	if err != nil {
 		return nil, fmt.Errorf("claim experiment: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
 		return nil, errors.New("experiment is no longer ready")
 	}
-	x := newRun(id, cfg, g.version)
-	x.cancel = cancel
-	x.health(g.health())
+	experiment := newRun(id, cfg, g.version)
+	experiment.cancel = cancel
+	experiment.health(g.health())
 	g.Lock()
-	g.sampleLocked(x)
-	g.active = x
+	g.sampleLocked(experiment)
+	g.active = experiment
 	g.Unlock()
-	return x, nil
+	return experiment, nil
 }
 
 func (g *gateway) launch(ids []string, configs []Config) error {
@@ -64,7 +64,7 @@ func (g *gateway) launch(ids []string, configs []Config) error {
 		g.Unlock()
 		g.wg.Done()
 	}
-	first, err := g.activate(ctx, ids[0], configs[0], cancel)
+	firstRun, err := g.activate(ctx, ids[0], configs[0], cancel)
 	if err != nil {
 		release()
 		return err
@@ -72,23 +72,23 @@ func (g *gateway) launch(ids []string, configs []Config) error {
 	go func() {
 		defer release()
 		defer g.prune()
-		x := first
+		experiment := firstRun
 		for i, id := range ids {
 			if i > 0 {
 				if ctx.Err() != nil {
 					return
 				}
-				next, err := g.activate(ctx, id, configs[i], cancel)
+				nextRun, err := g.activate(ctx, id, configs[i], cancel)
 				if err != nil {
 					report(err)
 					return
 				}
-				x = next
+				experiment = nextRun
 			}
-			g.execute(ctx, x)
-			x.Lock()
-			failed := x.State == "failed"
-			x.Unlock()
+			g.execute(ctx, experiment)
+			experiment.Lock()
+			failed := experiment.State == "failed"
+			experiment.Unlock()
 			if failed {
 				return
 			}
@@ -97,136 +97,136 @@ func (g *gateway) launch(ids []string, configs []Config) error {
 	return nil
 }
 
-func (g *gateway) fault(ctx context.Context, x *run, kind string, target, delay, prob, seconds int) error {
-	x.Lock()
-	defer x.Unlock()
-	if x.State != "running" || (kind != "" && x.closed) {
+func (g *gateway) fault(ctx context.Context, experiment *run, kind string, target, delayMS, probability, seconds int) error {
+	experiment.Lock()
+	defer experiment.Unlock()
+	if experiment.State != "running" || (kind != "" && experiment.closed) {
 		return errors.New("experiment isn't running")
 	}
-	var pause, reduced any
+	var pauseUntil, reducedUntil any
 	until := time.Now().Add(time.Duration(seconds) * time.Second)
 	if kind == "pause" {
-		pause = until
+		pauseUntil = until
 	}
 	if kind == "capacity" {
-		reduced = until
+		reducedUntil = until
 	}
-	if _, err := g.db.Exec(ctx, "update experiments set pause_until=$2,reduced_until=$3 where id=$1", x.ID, pause, reduced); err != nil {
+	if _, err := g.db.Exec(ctx, "update experiments set pause_until=$2,reduced_until=$3 where id=$1", experiment.ID, pauseUntil, reducedUntil); err != nil {
 		return err
 	}
-	if kind == "" && x.Fault != "" {
-		cleared := time.Now()
-		x.FaultCleared = &cleared
-		x.Recovery = max(0, ms(x.until))
-		if x.Fault == "offline" || x.Fault == "latency" || x.Fault == "downstream" || x.Fault == "network" || x.Fault == "failure" {
-			x.recoveredAt = cleared
-			x.recovering = x.target
+	if kind == "" && experiment.Fault != "" {
+		clearedAt := time.Now()
+		experiment.FaultCleared = &clearedAt
+		experiment.Recovery = max(0, ms(experiment.faultUntil))
+		if experiment.Fault == "offline" || experiment.Fault == "latency" || experiment.Fault == "downstream" || experiment.Fault == "network" || experiment.Fault == "failure" {
+			experiment.recoveredAt = clearedAt
+			experiment.recoveryTarget = experiment.faultNode
 		}
-		x.log(Event{Kind: "recovery", Message: "Injection removed · " + x.Fault})
+		experiment.log(Event{Kind: "recovery", Message: "Injection removed · " + experiment.Fault})
 	} else if kind != "" {
-		x.recoveredAt = time.Time{}
-		x.RecoveryMS, x.RecoveryStarted, x.FaultCleared = nil, nil, nil
-		x.Recovery, x.RecoveryNode, x.RecoveryCode = 0, "", 0
-		x.log(Event{Kind: "failure", Message: fmt.Sprintf("Injected %s · app-0%d · %ds", kind, target+1, seconds)})
+		experiment.recoveredAt = time.Time{}
+		experiment.RecoveryMS, experiment.RecoveryStarted, experiment.FaultCleared = nil, nil, nil
+		experiment.Recovery, experiment.RecoveryNode, experiment.RecoveryCode = 0, "", 0
+		experiment.log(Event{Kind: "failure", Message: fmt.Sprintf("Injected %s · app-0%d · %ds", kind, target+1, seconds)})
 	}
 	if kind != "" {
-		x.FaultTarget = target
+		experiment.FaultTarget = target
 	}
-	x.Fault = kind
-	x.target = target
-	x.delay = delay
-	x.prob = prob
-	x.until = until
-	for i := range x.b.nodes {
-		x.b.nodes[i].Healthy = x.healthy[i] && !(kind == "offline" && target == i)
+	experiment.Fault = kind
+	experiment.faultNode = target
+	experiment.faultDelayMS = delayMS
+	experiment.faultProbability = probability
+	experiment.faultUntil = until
+	for i := range experiment.balancer.nodes {
+		experiment.balancer.nodes[i].Healthy = experiment.healthy[i] && !(kind == "offline" && target == i)
 	}
 	return nil
 }
 
-func (g *gateway) execute(ctx context.Context, x *run) {
-	c := x.Config
-	x.health(g.health())
-	x.note("start", c.Name+" · "+c.Method)
+func (g *gateway) execute(ctx context.Context, experiment *run) {
+	cfg := experiment.Config
+	experiment.health(g.health())
+	experiment.note("start", cfg.Name+" · "+cfg.Method)
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
-	if c.Fault != "" && c.FaultAt == 0 {
-		report(g.fault(ctx, x, c.Fault, c.Target, c.Delay, c.Probability, c.FaultFor))
+	if cfg.Fault != "" && cfg.FaultAt == 0 {
+		report(g.fault(ctx, experiment, cfg.Fault, cfg.Target, cfg.Delay, cfg.Probability, cfg.FaultFor))
 	}
-	done := make(chan error, 1)
-	go func() { done <- g.generate(ctx, x) }()
-	injected := c.FaultAt == 0
+	trafficDone := make(chan error, 1)
+	go func() { trafficDone <- g.generate(ctx, experiment) }()
+	faultInjected := cfg.FaultAt == 0
 	var err error
 loop:
 	for {
 		select {
-		case err = <-done:
+		case err = <-trafficDone:
 			break loop
 		case <-tick.C:
-			x.Lock()
-			expired := x.Fault != "" && time.Now().After(x.until)
-			x.Unlock()
-			if expired {
-				report(g.fault(ctx, x, "", 0, 0, 0, 0))
+			experiment.Lock()
+			faultExpired := experiment.Fault != "" && time.Now().After(experiment.faultUntil)
+			experiment.Unlock()
+			if faultExpired {
+				report(g.fault(ctx, experiment, "", 0, 0, 0, 0))
 			}
-			if !injected && c.Fault != "" && time.Since(x.Started).Seconds() >= float64(c.FaultAt) {
-				injected = true
-				report(g.fault(ctx, x, c.Fault, c.Target, c.Delay, c.Probability, c.FaultFor))
+			if !faultInjected && cfg.Fault != "" && time.Since(experiment.Started).Seconds() >= float64(cfg.FaultAt) {
+				faultInjected = true
+				report(g.fault(ctx, experiment, cfg.Fault, cfg.Target, cfg.Delay, cfg.Probability, cfg.FaultFor))
 			}
-			report(g.record(ctx, x, ""))
+			report(g.record(ctx, experiment, ""))
 		}
 	}
-	x.Lock()
-	x.closed = true
-	x.Unlock()
-	x.pending.Wait()
-	finish, stop := context.WithTimeout(context.Background(), 35*time.Second)
-	defer stop()
-	report(g.fault(finish, x, "", 0, 0, 0, 0))
-	if c.Method == "queue" {
-		x.Lock()
-		x.State = "draining"
-		x.Unlock()
+	experiment.Lock()
+	experiment.closed = true
+	experiment.Unlock()
+	experiment.pending.Wait()
+	finishCtx, cancelFinish := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancelFinish()
+	report(g.fault(finishCtx, experiment, "", 0, 0, 0, 0))
+	if cfg.Method == "queue" {
+		experiment.Lock()
+		experiment.State = "draining"
+		experiment.Unlock()
 		for {
-			a, e := audit(finish, g.db, x.ID)
-			if e != nil {
-				err = e
+			counts, drainErr := audit(finishCtx, g.db, experiment.ID)
+			if drainErr != nil {
+				err = drainErr
 				break
 			}
-			if a.Pending == 0 {
+			if counts.Pending == 0 {
 				break
 			}
-			if ctx.Err() != nil || finish.Err() != nil || time.Since(x.Started) > time.Duration(c.Seconds+30)*time.Second {
+			if ctx.Err() != nil || finishCtx.Err() != nil || time.Since(experiment.Started) > time.Duration(cfg.Seconds+30)*time.Second {
 				err = errors.New("outbox still pending")
 				break
 			}
-			report(g.record(finish, x, ""))
-			if e = wait(finish, 500*time.Millisecond); e != nil {
-				err = e
+			report(g.record(finishCtx, experiment, ""))
+			if drainErr = wait(finishCtx, 500*time.Millisecond); drainErr != nil {
+				err = drainErr
 				break
 			}
 		}
 	}
-	x.Lock()
+	experiment.Lock()
 	state := "finished"
-	if !c.Barrier && !c.Demo && c.Variant != "warmup" && x.Completed < c.Total {
+	if !cfg.Barrier && !cfg.Demo && cfg.Variant != "warmup" && experiment.Completed < cfg.Total {
 		state = "partial"
 	}
 	if err != nil {
 		state = "failed"
-		x.Error = err.Error()
+		experiment.Error = err.Error()
 	}
 	if ctx.Err() != nil {
 		state = "stopped"
 	}
-	x.log(Event{Kind: "end", Message: state})
-	x.Unlock()
-	save, closeSave := context.WithTimeout(context.Background(), 5*time.Second)
-	defer closeSave()
-	if e := g.record(save, x, state); e != nil {
-		report(e)
-		x.Lock()
-		x.State = "failed"
-		x.Error = "result persistence failed: " + e.Error()
-		x.Unlock()
+	experiment.log(Event{Kind: "end", Message: state})
+	experiment.Unlock()
+	saveCtx, cancelSave := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelSave()
+	if saveErr := g.record(saveCtx, experiment, state); saveErr != nil {
+		report(saveErr)
+		experiment.Lock()
+		experiment.State = "failed"
+		experiment.Error = "result persistence failed: " + saveErr.Error()
+		experiment.Unlock()
 	}
 }

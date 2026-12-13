@@ -9,32 +9,32 @@ import (
 )
 
 func frameWorkload() *run {
-	c := defaults()
-	c.Instances = 3
-	x := newRun("benchmark", c, "local")
+	cfg := defaults()
+	cfg.Instances = 3
+	experiment := newRun("benchmark", cfg, "local")
 	rng := rand.New(rand.NewPCG(42, 7))
 	for i := 0; i < 100000; i++ {
-		v := rng.Float64() * 100
-		x.samples = append(x.samples, v)
-		n := &x.b.nodes[i%3]
-		n.samples = append(n.samples, v)
+		latency := rng.Float64() * 100
+		experiment.samples = append(experiment.samples, latency)
+		node := &experiment.balancer.nodes[i%3]
+		node.samples = append(node.samples, latency)
 	}
-	x.Completed = len(x.samples)
+	experiment.Completed = len(experiment.samples)
 	for i := 0; i < 64; i++ {
-		x.log(Event{Node: "app-01", Kind: "http", Code: 200, Duration: x.samples[i], Message: "sold out", RequestID: "01234567-89ab-cdef-0123-456789abcdef"})
+		experiment.log(Event{Node: "app-01", Kind: "http", Code: 200, Duration: experiment.samples[i], Message: "sold out", RequestID: "01234567-89ab-cdef-0123-456789abcdef"})
 	}
-	return x
+	return experiment
 }
 
 func BenchmarkFrame(b *testing.B) {
 	for _, kind := range []string{"unchanged", "fresh", "json"} {
 		b.Run(kind, func(b *testing.B) {
-			x := frameWorkload()
-			f := x.frame()
+			experiment := frameWorkload()
+			frame := experiment.frame()
 			b.ReportAllocs()
 			for i := 0; b.Loop(); i++ {
 				if kind == "json" {
-					data, err := json.Marshal(f)
+					data, err := json.Marshal(frame)
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -45,67 +45,67 @@ func BenchmarkFrame(b *testing.B) {
 				}
 				if kind == "fresh" {
 					for j := 0; j < 3; j++ {
-						v := float64(i + j)
-						x.samples = append(x.samples, v)
-						n := &x.b.nodes[j]
-						n.samples = append(n.samples, v)
+						latency := float64(i + j)
+						experiment.samples = append(experiment.samples, latency)
+						node := &experiment.balancer.nodes[j]
+						node.samples = append(node.samples, latency)
 					}
-					x.Completed += 3
+					experiment.Completed += 3
 				}
-				f = x.frame()
+				frame = experiment.frame()
 			}
 		})
 	}
 }
 
 func TestExactFrame(t *testing.T) {
-	x := frameWorkload()
-	original := slices.Clone(x.samples)
+	experiment := frameWorkload()
+	original := slices.Clone(experiment.samples)
 	reference := slices.Clone(original)
 	slices.Sort(reference)
 	var sum float64
-	for _, v := range reference {
-		sum += v
+	for _, latency := range reference {
+		sum += latency
 	}
 	want := Distribution{sum / 100000, reference[49999], reference[94999], reference[98999]}
-	first := x.frame()
-	if first.Distribution != want || !slices.Equal(original, x.samples) {
+	first := experiment.frame()
+	if first.Distribution != want || !slices.Equal(original, experiment.samples) {
 		t.Fatal("inexact or mutated samples")
 	}
-	x.b.nodes[0].Healthy = true
-	x.Completed++
-	x.samples = append(x.samples, 1e8)
-	x.b.nodes[0].samples = append(x.b.nodes[0].samples, 1e8)
-	next := x.frame()
-	if !next.Nodes[0].Healthy || next.Distribution != summarize(x.samples) || next.Nodes[0].Distribution != summarize(x.b.nodes[0].samples) || first.Nodes[0].Healthy {
+	experiment.balancer.nodes[0].Healthy = true
+	experiment.Completed++
+	experiment.samples = append(experiment.samples, 1e8)
+	experiment.balancer.nodes[0].samples = append(experiment.balancer.nodes[0].samples, 1e8)
+	next := experiment.frame()
+	if !next.Nodes[0].Healthy || next.Distribution != summarize(experiment.samples) || next.Nodes[0].Distribution != summarize(experiment.balancer.nodes[0].samples) || first.Nodes[0].Healthy {
 		t.Fatal("stale or shared data")
 	}
-	x.b.nodes[0].Healthy = false
-	if x.frame().Nodes[0].Healthy {
+	experiment.balancer.nodes[0].Healthy = false
+	if experiment.frame().Nodes[0].Healthy {
 		t.Fatal("stale health with unchanged samples")
 	}
 }
 
 func TestConcurrentFrames(t *testing.T) {
-	x := newRun("concurrent", defaults(), "local")
+	experiment := newRun("concurrent", defaults(), "local")
 	var readers sync.WaitGroup
 	for range 4 {
 		readers.Go(func() {
 			for range 100 {
-				f := x.frame()
-				if f.Completed > 0 && f.Mean != float64(f.Completed+1)/2 {
-					t.Errorf("inconsistent frame at %d", f.Completed)
+				frame := experiment.frame()
+				if frame.Completed > 0 && frame.Mean != float64(frame.Completed+1)/2 {
+					t.Errorf("inconsistent frame at %d", frame.Completed)
 					return
 				}
 			}
 		})
 	}
 	for i := 1; i <= 500; i++ {
-		x.Lock()
-		x.samples = append(x.samples, float64(i))
-		x.b.nodes[0].samples = append(x.b.nodes[0].samples, float64(i))
-		x.Completed++
-		x.Unlock()
+		experiment.Lock()
+		experiment.samples = append(experiment.samples, float64(i))
+		experiment.balancer.nodes[0].samples = append(experiment.balancer.nodes[0].samples, float64(i))
+		experiment.Completed++
+		experiment.Unlock()
 	}
 	readers.Wait()
 }

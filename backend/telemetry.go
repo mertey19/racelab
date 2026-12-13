@@ -16,16 +16,16 @@ import (
 func provider(ctx context.Context, name string) (*sdk.TracerProvider, error) {
 	opts := []sdk.TracerProviderOption{sdk.WithResource(resource.NewSchemaless(attribute.String("service.name", name))), sdk.WithSampler(sdk.ParentBased(sdk.TraceIDRatioBased(.1)))}
 	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" {
-		ex, e := otlptracehttp.New(ctx)
-		if e != nil {
-			return nil, e
+		exporter, err := otlptracehttp.New(ctx)
+		if err != nil {
+			return nil, err
 		}
-		opts = append(opts, sdk.WithBatcher(ex))
+		opts = append(opts, sdk.WithBatcher(exporter))
 	}
-	p := sdk.NewTracerProvider(opts...)
-	otel.SetTracerProvider(p)
+	tracerProvider := sdk.NewTracerProvider(opts...)
+	otel.SetTracerProvider(tracerProvider)
 	otel.SetTextMapPropagator(propagation.TraceContext{})
-	return p, nil
+	return tracerProvider, nil
 }
 func span(ctx context.Context, name string) (context.Context, trace.Span) {
 	return otel.Tracer("racelab").Start(ctx, name)

@@ -123,32 +123,37 @@ export type Health = {
   Limit: number;
   Defaults: Config;
 };
-export const running = (f: Frame) => ["running", "draining"].includes(f.State);
-export const validMeasurement = (n: unknown): n is number =>
-  typeof n === "number" && Number.isFinite(n) && n >= 0;
-export const num = (n: number | null | undefined, d = 0) =>
-  typeof n === "number" && Number.isFinite(n)
-    ? n.toLocaleString("en-US", { maximumFractionDigits: d })
+export const running = (frame: Frame) =>
+  ["running", "draining"].includes(frame.State);
+export const validMeasurement = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+export const num = (value: number | null | undefined, decimals = 0) =>
+  typeof value === "number" && Number.isFinite(value)
+    ? value.toLocaleString("en-US", { maximumFractionDigits: decimals })
     : "N/A";
-export function resourceSample(f: Frame, name: string) {
-  if (name === "Gateway") return f.Gateway;
-  if (name === "Workers") return f.Workers?.Usage;
-  return f.Nodes.find((n) => n.Name === name)?.Usage;
+export function resourceSample(frame: Frame, name: string) {
+  if (name === "Gateway") return frame.Gateway;
+  if (name === "Workers") return frame.Workers?.Usage;
+  return frame.Nodes.find((node) => node.Name === name)?.Usage;
 }
-export function usageText(u?: Usage) {
-  if (!u || !validMeasurement(u.CPUPercent) || !validMeasurement(u.RSSBytes))
+export function usageText(usage?: Usage) {
+  if (
+    !usage ||
+    !validMeasurement(usage.CPUPercent) ||
+    !validMeasurement(usage.RSSBytes)
+  )
     return "N/A";
   return (
-    num(u.CPUPercent, 1) +
+    num(usage.CPUPercent, 1) +
     "% / " +
-    num(u.RSSBytes / (1024 * 1024), 1) +
+    num(usage.RSSBytes / (1024 * 1024), 1) +
     " MiB" +
-    (u.Shared ? " (shared)" : "")
+    (usage.Shared ? " (shared)" : "")
   );
 }
-export const pct = (a: number, b: number) =>
-  validMeasurement(a) && validMeasurement(b) && b > 0
-    ? num((100 * a) / b, 1) + "%"
+export const pct = (part: number, total: number) =>
+  validMeasurement(part) && validMeasurement(total) && total > 0
+    ? num((100 * part) / total, 1) + "%"
     : "N/A";
 export async function api<T>(
   path: string,
@@ -156,7 +161,7 @@ export async function api<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const timeout = AbortSignal.timeout(15000);
-  const r = await fetch("/api/v1/" + path, {
+  const response = await fetch("/api/v1/" + path, {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     ...(data === undefined
       ? {}
@@ -166,25 +171,25 @@ export async function api<T>(
           body: JSON.stringify(data),
         }),
   });
-  if (!r.ok) {
-    const body = await r.json().catch(() => null);
-    throw Error(body?.error || "HTTP " + r.status);
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw Error(body?.error || "HTTP " + response.status);
   }
-  return r.json();
+  return response.json();
 }
 type View = {
   selected: string;
-  pick: (n: string) => void;
+  pick: (name: string) => void;
   flat: boolean;
   toggle: () => void;
   fps: number;
-  measure: (n: number) => void;
+  measure: (fps: number) => void;
 };
 export const useView = create<View>((set) => ({
   selected: "app-01",
   pick: (selected) => set({ selected }),
   flat: false,
-  toggle: () => set((s) => ({ flat: !s.flat })),
+  toggle: () => set((state) => ({ flat: !state.flat })),
   fps: 0,
   measure: (fps) => set({ fps }),
 }));
@@ -298,19 +303,24 @@ export const presets: [string, string, Partial<Config>, string?][] = [
     { Fault: "downstream", Delay: 1500, Timeout: 400, Total: 2000 },
   ],
 ];
-export function variants(c: Config, pair?: string): Config[] {
-  return (pair ? pairs[pair] : [{}]).map((props, i) => {
-    const next = { ...c, ...props, Variant: pair ? (i ? "B" : "A") : "single" };
+export function variants(config: Config, pair?: string): Config[] {
+  return (pair ? pairs[pair] : [{}]).map((overrides, i) => {
+    const next = {
+      ...config,
+      ...overrides,
+      Variant: pair ? (i ? "B" : "A") : "single",
+    };
     next.Target = Math.min(next.Target, next.Instances - 1);
     return next;
   });
 }
 export const stats = (values: number[]) => {
-  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
   return {
     mean,
     sd: Math.sqrt(
-      values.reduce((a, b) => a + (b - mean) ** 2, 0) / values.length,
+      values.reduce((sum, value) => sum + (value - mean) ** 2, 0) /
+        values.length,
     ),
   };
 };
@@ -341,29 +351,34 @@ export const fields = [
   "Elapsed",
 ] as const;
 type MetricKey = (typeof fields)[number] | "RecoveryMS";
-export function metric(r: Frame, key: MetricKey) {
-  const value = r[key];
+export function metric(frame: Frame, key: MetricKey) {
+  const value = frame[key];
   if (!validMeasurement(value)) return null;
-  if (key === "Recovery" && !r.FaultCleared && !validMeasurement(r.RecoveryMS))
+  if (
+    key === "Recovery" &&
+    !frame.FaultCleared &&
+    !validMeasurement(frame.RecoveryMS)
+  )
     return null;
   if (
     key === "QueueMS" &&
-    (r.Config.Method !== "queue" ||
-      !validMeasurement(r.Processed) ||
-      !r.Processed)
+    (frame.Config.Method !== "queue" ||
+      !validMeasurement(frame.Processed) ||
+      !frame.Processed)
   )
     return null;
-  if (["P50", "P95", "P99", "Mean"].includes(key) && !r.Completed) return null;
+  if (["P50", "P95", "P99", "Mean"].includes(key) && !frame.Completed)
+    return null;
   return value;
 }
 export function serializeReport(rows: Frame[], format: string) {
   if (format === "json") return JSON.stringify(rows, null, 2);
   const columns = [...fields, "RecoveryMS"] as const;
   const keys = ["ID", "Variant", ...columns];
-  const table = rows.map((r) => [
-    r.ID,
-    r.Config.Variant,
-    ...columns.map((k) => metric(r, k) ?? "N/A"),
+  const table = rows.map((row) => [
+    row.ID,
+    row.Config.Variant,
+    ...columns.map((key) => metric(row, key) ?? "N/A"),
   ]);
   return format === "md"
     ? [
@@ -371,18 +386,18 @@ export function serializeReport(rows: Frame[], format: string) {
         "",
         keys.join(" | "),
         keys.map(() => "---").join(" | "),
-        ...table.map((r) => r.join(" | ")),
+        ...table.map((row) => row.join(" | ")),
       ].join("\n")
     : [keys, ...table]
-        .map((r) => r.map((v) => JSON.stringify(v)).join(","))
+        .map((row) => row.map((cell) => JSON.stringify(cell)).join(","))
         .join("\r\n");
 }
 
 export function exportReport(rows: Frame[], format: string) {
   const text = serializeReport(rows, format);
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-  a.download = "racelab-" + rows[0].ID.slice(0, 8) + "." + format;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 500);
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  link.download = "racelab-" + rows[0].ID.slice(0, 8) + "." + format;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 500);
 }

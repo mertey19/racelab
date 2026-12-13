@@ -17,127 +17,127 @@ const queueName = "racelab.orders.v1"
 
 type order struct{ ID, Key, Parent string }
 
-func publish(ctx context.Context, p *pgxpool.Pool, ch *amqp.Channel) error {
+func publish(ctx context.Context, db *pgxpool.Pool, ch *amqp.Channel) error {
 	if err := ch.Confirm(false); err != nil {
 		return err
 	}
 	for ctx.Err() == nil {
-		e := pgx.BeginFunc(ctx, p, func(tx pgx.Tx) error {
-			var o order
-			if err := tx.QueryRow(ctx, "select id,token,traceparent from outbox where not sent order by created limit 1 for update skip locked").Scan(&o.ID, &o.Key, &o.Parent); err != nil {
+		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+			var job order
+			if err := tx.QueryRow(ctx, "select id,token,traceparent from outbox where not sent order by created limit 1 for update skip locked").Scan(&job.ID, &job.Key, &job.Parent); err != nil {
 				return err
 			}
-			payload, err := json.Marshal(o)
+			payload, err := json.Marshal(job)
 			if err != nil {
 				return err
 			}
-			c, cancel := context.WithTimeout(ctx, 4*time.Second)
+			publishCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 			defer cancel()
-			ack, err := ch.PublishWithDeferredConfirmWithContext(c, "", queueName, true, false, amqp.Publishing{DeliveryMode: amqp.Persistent, ContentType: "application/json", Body: payload, MessageId: o.ID + ":" + o.Key})
+			ack, err := ch.PublishWithDeferredConfirmWithContext(publishCtx, "", queueName, true, false, amqp.Publishing{DeliveryMode: amqp.Persistent, ContentType: "application/json", Body: payload, MessageId: job.ID + ":" + job.Key})
 			if err != nil {
 				return err
 			}
-			ok, err := ack.WaitContext(c)
+			confirmed, err := ack.WaitContext(publishCtx)
 			if err != nil {
 				return err
 			}
-			if !ok {
+			if !confirmed {
 				return errors.New("publish not confirmed")
 			}
-			_, err = tx.Exec(c, "update outbox set sent=true where id=$1 and token=$2", o.ID, o.Key)
+			_, err = tx.Exec(publishCtx, "update outbox set sent=true where id=$1 and token=$2", job.ID, job.Key)
 			return err
 		})
-		if errors.Is(e, pgx.ErrNoRows) {
-			if e = wait(ctx, 50*time.Millisecond); e != nil {
-				return e
+		if errors.Is(err, pgx.ErrNoRows) {
+			if err = wait(ctx, 50*time.Millisecond); err != nil {
+				return err
 			}
-		} else if e != nil {
-			return e
+		} else if err != nil {
+			return err
 		}
 	}
 	return ctx.Err()
 }
-func process(ctx context.Context, p *pgxpool.Pool, o order) error {
+func process(ctx context.Context, db *pgxpool.Pool, job order) error {
 	for {
-		var pause, done bool
-		if e := p.QueryRow(ctx, `select coalesce(pause_until>now(),false),outcome is not null from experiments join outbox using(id) where id=$1 and token=$2`, o.ID, o.Key).Scan(&pause, &done); e != nil {
+		var paused, processed bool
+		if err := db.QueryRow(ctx, `select coalesce(pause_until>now(),false),outcome is not null from experiments join outbox using(id) where id=$1 and token=$2`, job.ID, job.Key).Scan(&paused, &processed); err != nil {
 			// A redelivery can arrive after a completed batch was pruned.
-			if errors.Is(e, pgx.ErrNoRows) {
+			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
-			return e
+			return err
 		}
-		if done {
+		if processed {
 			return nil
 		}
-		if !pause {
+		if !paused {
 			break
 		}
 		if err := wait(ctx, 100*time.Millisecond); err != nil {
 			return err
 		}
 	}
-	h := http.Header{}
-	h.Set("traceparent", o.Parent)
-	ctx, s := span(extract((&http.Request{Header: h}).WithContext(ctx)), "worker.reserve")
-	defer s.End()
+	traceHeaders := http.Header{}
+	traceHeaders.Set("traceparent", job.Parent)
+	ctx, workerSpan := span(extract((&http.Request{Header: traceHeaders}).WithContext(ctx)), "worker.reserve")
+	defer workerSpan.End()
 	start := time.Now()
-	out, err := reserve(ctx, p, o.ID, o.Key, "atomic", nil)
+	outcome, err := reserve(ctx, db, job.ID, job.Key, "atomic", nil)
 	if err != nil {
 		return err
 	}
-	if out.Status == "duplicate" {
-		out.Status = "confirmed"
+	if outcome.Status == "duplicate" {
+		outcome.Status = "confirmed"
 	}
-	_, err = p.Exec(ctx, "update outbox set outcome=$3,finished=now(),worker_ms=$4,queries=$5 where id=$1 and token=$2 and outcome is null", o.ID, o.Key, out.Status, ms(start), out.Queries)
+	_, err = db.Exec(ctx, "update outbox set outcome=$3,finished=now(),worker_ms=$4,queries=$5 where id=$1 and token=$2 and outcome is null", job.ID, job.Key, outcome.Status, ms(start), outcome.Queries)
 	return err
 }
-func (pool *consumerPool) consume(ctx context.Context, p *pgxpool.Pool, ch *amqp.Channel) error {
-	if e := ch.Qos(1, 0, false); e != nil {
-		return e
+func (pool *consumerPool) consume(ctx context.Context, db *pgxpool.Pool, ch *amqp.Channel) error {
+	if err := ch.Qos(1, 0, false); err != nil {
+		return err
 	}
-	msgs, err := ch.ConsumeWithContext(ctx, queueName, uuid.NewString(), false, false, false, false, nil)
+	deliveries, err := ch.ConsumeWithContext(ctx, queueName, uuid.NewString(), false, false, false, false, nil)
 	if err != nil {
 		return err
 	}
 	pool.connected.Add(1)
 	defer pool.connected.Add(-1)
-	for m := range msgs {
-		var o order
-		if e := json.Unmarshal(m.Body, &o); e != nil {
-			report(e)
-			if e = m.Reject(false); e != nil {
-				return e
+	for delivery := range deliveries {
+		var job order
+		if err := json.Unmarshal(delivery.Body, &job); err != nil {
+			report(err)
+			if err = delivery.Reject(false); err != nil {
+				return err
 			}
 			continue
 		}
-		if err = process(ctx, p, o); err != nil {
-			report(m.Nack(false, true))
+		if err = process(ctx, db, job); err != nil {
+			report(delivery.Nack(false, true))
 			return err
 		}
-		if err = m.Ack(false); err != nil {
+		if err = delivery.Ack(false); err != nil {
 			return err
 		}
 	}
 	return errors.New("consumer closed")
 }
-func broker(ctx context.Context, url string, p *pgxpool.Pool, handle func(context.Context, *pgxpool.Pool, *amqp.Channel) error) {
+func broker(ctx context.Context, url string, db *pgxpool.Pool, handle func(context.Context, *pgxpool.Pool, *amqp.Channel) error) {
 	for ctx.Err() == nil {
 		err := func() error {
-			conn, e := amqp.Dial(url)
-			if e != nil {
-				return e
+			conn, err := amqp.Dial(url)
+			if err != nil {
+				return err
 			}
 			defer conn.Close()
-			ch, e := conn.Channel()
-			if e != nil {
-				return e
+			ch, err := conn.Channel()
+			if err != nil {
+				return err
 			}
 			defer ch.Close()
-			if _, e = ch.QueueDeclare(queueName, true, false, false, false, nil); e != nil {
-				return e
+			if _, err = ch.QueueDeclare(queueName, true, false, false, false, nil); err != nil {
+				return err
 			}
-			return handle(ctx, p, ch)
+			return handle(ctx, db, ch)
 		}()
 		if ctx.Err() == nil {
 			slog.Warn("broker reconnect", "error", err)

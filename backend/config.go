@@ -37,8 +37,8 @@ func (c Config) validate() error {
 	if c.Total < 1 || c.Total > 100000 || c.Stock < 0 || c.Stock > 100000 || c.Users < 1 || c.Users > limit() || c.Rate < 1 || c.Rate > 5000 || c.Seconds < 1 || c.Seconds > 1800 || c.Timeout < 50 || c.Timeout > 30000 || c.Reads < 0 || c.Reads > 100 || c.Instances < 1 || c.Instances > 3 || c.RampUp < 0 || c.RampDown < 0 || c.RampUp > 1800 || c.RampDown > 1800 || c.Repeat < 1 || c.Repeat > 10 || c.Warmup < 0 || c.Warmup > 60 || len(c.Name) > 100 || len(c.Variant) > 80 || len(c.Group) > 64 {
 		return errors.New("workload outside limits")
 	}
-	for _, w := range c.Weights {
-		if w < 1 || w > 100 {
+	for _, weight := range c.Weights {
+		if weight < 1 || weight > 100 {
 			return errors.New("weight must be 1–100")
 		}
 	}
@@ -60,24 +60,24 @@ func (c Config) factor(seconds float64) float64 {
 		}
 		return 1
 	}
-	f := 1.
+	multiplier := 1.
 	switch c.Pattern {
 	case "ramp":
-		f = min(1, seconds/float64(max(1, c.RampUp)), (float64(c.Seconds)-seconds)/float64(max(1, c.RampDown)))
+		multiplier = min(1, seconds/float64(max(1, c.RampUp)), (float64(c.Seconds)-seconds)/float64(max(1, c.RampDown)))
 	case "spike":
 		if int(seconds)%10 < 8 {
-			f = .15
+			multiplier = .15
 		}
 	case "burst":
 		if int(seconds*2)%4 != 0 {
-			f = .1
+			multiplier = .1
 		}
 	case "steps":
-		f = float64(min(5, 1+int(seconds)/3)) / 5
+		multiplier = float64(min(5, 1+int(seconds)/3)) / 5
 	case "sine":
-		f = .55 + .45*math.Sin(seconds*math.Pi/5)
+		multiplier = .55 + .45*math.Sin(seconds*math.Pi/5)
 	}
-	return max(.05, f)
+	return max(.05, multiplier)
 }
 
 type Metadata struct {
@@ -87,8 +87,8 @@ type Metadata struct {
 }
 
 func readInfo(path, prefix string) string {
-	data, e := os.ReadFile(path)
-	if e != nil {
+	data, err := os.ReadFile(path)
+	if err != nil {
 		return "N/A"
 	}
 	for line := range strings.SplitSeq(string(data), "\n") {
@@ -100,10 +100,10 @@ func readInfo(path, prefix string) string {
 }
 func metadata(version string) Metadata {
 	commit := os.Getenv("GIT_COMMIT")
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		for _, s := range bi.Settings {
-			if s.Key == "vcs.revision" && commit == "" {
-				commit = s.Value
+	if buildInfo, ok := debug.ReadBuildInfo(); ok {
+		for _, setting := range buildInfo.Settings {
+			if setting.Key == "vcs.revision" && commit == "" {
+				commit = setting.Value
 			}
 		}
 	}

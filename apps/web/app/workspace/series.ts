@@ -1,18 +1,22 @@
 import type { Frame } from "../model";
 export const colors = ["var(--ice)", "var(--hot)", "var(--sage)"];
-export const fixed = (x: number, d = 2) =>
-  x.toLocaleString("en-US", {
-    minimumFractionDigits: d,
-    maximumFractionDigits: d,
+export const fixed = (value: number, decimals = 2) =>
+  value.toLocaleString("en-US", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
   });
 export const time = (value: number) => fixed(value).padStart(5, "0");
 export function rates(frames: Frame[]) {
-  return frames.map((f, i) => {
-    const prev = frames[i - 1];
-    const dt = f.Elapsed - (prev?.Elapsed ?? 0);
-    return f.Nodes.map((n, j) => {
-      if (dt <= 0 || (!prev && f.Seq > 1)) return 0;
-      return Math.max(0, (n.Total - (prev?.Nodes[j]?.Total ?? 0)) / dt);
+  return frames.map((frame, i) => {
+    const previous = frames[i - 1];
+    const elapsedSeconds = frame.Elapsed - (previous?.Elapsed ?? 0);
+    return frame.Nodes.map((node, nodeIndex) => {
+      if (elapsedSeconds <= 0 || (!previous && frame.Seq > 1)) return 0;
+      return Math.max(
+        0,
+        (node.Total - (previous?.Nodes[nodeIndex]?.Total ?? 0)) /
+          elapsedSeconds,
+      );
     });
   });
 }
@@ -26,18 +30,18 @@ export type Interval = {
 export function intervals(frames: Frame[]) {
   const result: Interval[] = [];
   let ongoing: Interval | undefined;
-  for (const [i, f] of frames.entries()) {
-    const failed = f.Nodes.find((n) => !n.Healthy);
-    const reason = failed ? "offline" : f.Fault;
+  for (const [i, frame] of frames.entries()) {
+    const failedNode = frame.Nodes.find((node) => !node.Healthy);
+    const reason = failedNode ? "offline" : frame.Fault;
     const node =
-      failed?.Name ??
+      failedNode?.Name ??
       (reason === "redis"
         ? "Redis"
         : reason === "pause"
           ? "Workers"
           : reason === "database"
             ? "PostgreSQL"
-            : (f.Nodes[f.FaultTarget]?.Name ?? "Fault"));
+            : (frame.Nodes[frame.FaultTarget]?.Name ?? "Fault"));
     if (ongoing && (reason !== ongoing.reason || node !== ongoing.node)) {
       ongoing.end = i;
       ongoing.open = false;

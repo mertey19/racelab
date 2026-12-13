@@ -23,118 +23,118 @@ type application struct {
 	name  string
 }
 
-func respond(w http.ResponseWriter, status int, v any) {
+func respond(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	report(json.NewEncoder(w).Encode(v))
+	report(json.NewEncoder(w).Encode(body))
 }
-func fail(w http.ResponseWriter, status int, e error) {
-	respond(w, status, map[string]string{"error": e.Error()})
+func fail(w http.ResponseWriter, status int, err error) {
+	respond(w, status, map[string]string{"error": err.Error()})
 }
-func decode(w http.ResponseWriter, r *http.Request, v any) error {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
-	d.DisallowUnknownFields()
-	if err := d.Decode(v); err != nil {
+func decode(w http.ResponseWriter, r *http.Request, dest any) error {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dest); err != nil {
 		return err
 	}
-	if err := d.Decode(new(json.RawMessage)); err != io.EOF {
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
 		return errors.New("unexpected input")
 	}
 	return nil
 }
-func (a application) catalog(ctx context.Context, q request) (o Outcome, err error) {
-	ctx = context.WithValue(ctx, measurement{}, &o)
-	key := "racelab:catalog:" + q.ID
-	if q.Cache && a.cache != nil && q.Fault != "redis" {
-		o.Lookup = true
-		t := time.Now()
-		o.CacheStart = t
-		c, s := span(ctx, "redis.get")
-		_, e := a.cache.Get(c, key).Result()
-		s.End()
-		o.Cache = ms(t)
-		if e == nil {
-			o.Hit = true
-			o.Status = "cache hit"
+func (a application) catalog(ctx context.Context, req request) (outcome Outcome, err error) {
+	ctx = context.WithValue(ctx, measurement{}, &outcome)
+	cacheKey := "racelab:catalog:" + req.ID
+	if req.Cache && a.cache != nil && req.Fault != "redis" {
+		outcome.Lookup = true
+		lookupStart := time.Now()
+		outcome.CacheStart = lookupStart
+		cacheCtx, cacheSpan := span(ctx, "redis.get")
+		_, lookupErr := a.cache.Get(cacheCtx, cacheKey).Result()
+		cacheSpan.End()
+		outcome.Cache = ms(lookupStart)
+		if lookupErr == nil {
+			outcome.Hit = true
+			outcome.Status = "cache hit"
 			return
 		}
-		if !errors.Is(e, redis.Nil) {
-			report(e)
+		if !errors.Is(lookupErr, redis.Nil) {
+			report(lookupErr)
 		}
 	}
-	t := time.Now()
-	o.DBStart = t
-	c, s := span(ctx, "postgres.catalog")
+	startedAt := time.Now()
+	outcome.DBStart = startedAt
+	dbCtx, dbSpan := span(ctx, "postgres.catalog")
 	var title string
-	err = a.db.QueryRow(c, "select config->>'Name' from experiments where id=$1", q.ID).Scan(&title)
-	s.End()
-	o.DB = ms(t)
+	err = a.db.QueryRow(dbCtx, "select config->>'Name' from experiments where id=$1", req.ID).Scan(&title)
+	dbSpan.End()
+	outcome.DB = ms(startedAt)
 	if err == nil {
-		if o.Lookup {
-			t = time.Now()
-			report(a.cache.Set(ctx, key, title, time.Minute).Err())
-			o.Cache += ms(t)
+		if outcome.Lookup {
+			startedAt = time.Now()
+			report(a.cache.Set(ctx, cacheKey, title, time.Minute).Err())
+			outcome.Cache += ms(startedAt)
 		}
-		o.Status = "catalog"
+		outcome.Status = "catalog"
 	}
 	return
 }
 func (a application) serve(w http.ResponseWriter, r *http.Request) {
-	ctx, s := span(extract(r), a.name)
-	defer s.End()
+	ctx, requestSpan := span(extract(r), a.name)
+	defer requestSpan.End()
 	start := time.Now()
-	var q request
-	if e := decode(w, r, &q); e != nil {
-		fail(w, 400, e)
+	var req request
+	if err := decode(w, r, &req); err != nil {
+		fail(w, 400, err)
 		return
 	}
-	s.SetAttributes(attribute.String("experiment", q.ID), attribute.String("request.id", r.Header.Get("X-Request-ID")))
-	if q.Fault == "latency" || q.Fault == "downstream" {
-		if e := wait(ctx, time.Duration(q.Delay)*time.Millisecond); e != nil {
-			fail(w, 504, e)
+	requestSpan.SetAttributes(attribute.String("experiment", req.ID), attribute.String("request.id", r.Header.Get("X-Request-ID")))
+	if req.Fault == "latency" || req.Fault == "downstream" {
+		if err := wait(ctx, time.Duration(req.Delay)*time.Millisecond); err != nil {
+			fail(w, 504, err)
 			return
 		}
 	}
-	var o Outcome
-	var e error
-	if q.Read {
-		o, e = a.catalog(ctx, q)
+	var outcome Outcome
+	var err error
+	if req.Read {
+		outcome, err = a.catalog(ctx, req)
 	} else {
 		dbStart := time.Now()
-		dbctx, ds := span(ctx, "postgres."+q.Method)
-		if q.Fault == "database" {
-			e = wait(dbctx, time.Duration(q.Delay)*time.Millisecond)
+		dbCtx, dbSpan := span(ctx, "postgres."+req.Method)
+		if req.Fault == "database" {
+			err = wait(dbCtx, time.Duration(req.Delay)*time.Millisecond)
 		}
-		if e == nil {
-			if q.Method == "queue" {
-				h := http.Header{}
-				inject(ctx, h)
-				tag, err := a.db.Exec(context.WithValue(dbctx, measurement{}, &o), "insert into outbox(id,token,traceparent) values($1,$2,$3) on conflict do nothing", q.ID, q.Key, h.Get("traceparent"))
-				e = err
+		if err == nil {
+			if req.Method == "queue" {
+				traceHeaders := http.Header{}
+				inject(ctx, traceHeaders)
+				tag, insertErr := a.db.Exec(context.WithValue(dbCtx, measurement{}, &outcome), "insert into outbox(id,token,traceparent) values($1,$2,$3) on conflict do nothing", req.ID, req.Key, traceHeaders.Get("traceparent"))
+				err = insertErr
 
-				o.Status = "accepted"
+				outcome.Status = "accepted"
 				if tag.RowsAffected() == 0 {
-					o.Status = "duplicate"
+					outcome.Status = "duplicate"
 				}
 			} else {
-				o, e = reserve(dbctx, a.db, q.ID, q.Key, q.Method, nil)
+				outcome, err = reserve(dbCtx, a.db, req.ID, req.Key, req.Method, nil)
 			}
 		}
-		ds.End()
-		o.DBStart = dbStart
-		o.DB = ms(dbStart)
+		dbSpan.End()
+		outcome.DBStart = dbStart
+		outcome.DB = ms(dbStart)
 	}
-	o.AppStart = start
-	o.App = ms(start)
-	if e != nil {
-		s.RecordError(e)
-		report(e)
+	outcome.AppStart = start
+	outcome.App = ms(start)
+	if err != nil {
+		requestSpan.RecordError(err)
+		report(err)
 		fail(w, 500, errors.New("database operation failed"))
 		return
 	}
 	status := 200
-	if o.Status == "accepted" {
+	if outcome.Status == "accepted" {
 		status = 202
 	}
-	respond(w, status, o)
+	respond(w, status, outcome)
 }

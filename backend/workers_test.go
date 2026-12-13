@@ -58,9 +58,9 @@ func TestSettledDelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a, err := audit(ctx, db, id)
-	if err != nil || a.Confirmed != 1 || a.Processed != 1 || a.Remaining != 1 {
-		t.Fatal(a, err)
+	counts, err := audit(ctx, db, id)
+	if err != nil || counts.Confirmed != 1 || counts.Processed != 1 || counts.Remaining != 1 {
+		t.Fatal(counts, err)
 	}
 	if err := process(ctx, db, order{ID: "expired", Key: "old"}); err != nil {
 		t.Fatal(err)

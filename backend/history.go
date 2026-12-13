@@ -23,11 +23,11 @@ func historyLimit(raw string) (int, error) {
 
 // A comparison and its warm-ups count as a single history entry. Do not
 // remove any part of a group while another part might still be processed.
-func pruneHistory(ctx context.Context, p *pgxpool.Pool, keep int) error {
+func pruneHistory(ctx context.Context, db *pgxpool.Pool, keep int) error {
 	if keep <= 0 {
 		return nil
 	}
-	return pgx.BeginFunc(ctx, p, func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `with runs as (
            select e.id, e.created,
               coalesce('group:' || nullif(config->>'Group',''), 'run:' || id) as batch,

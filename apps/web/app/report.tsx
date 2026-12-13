@@ -27,16 +27,16 @@ const labels: Record<string, string> = {
 };
 export function Report({ rows }: { rows: Frame[] }) {
   if (!rows.length) return <p>Results will appear here when a run ends.</p>;
-  const groups = Array.from(new Set(rows.map((r) => r.Config.Variant))).map(
-    (key) => rows.filter((r) => r.Config.Variant === key),
+  const groups = Array.from(new Set(rows.map((run) => run.Config.Variant))).map(
+    (key) => rows.filter((run) => run.Config.Variant === key),
   );
   return (
     <section className="report">
       <div className="row">
         <h3>{rows[0].Config.Name}</h3>
-        {["json", "csv", "md"].map((k) => (
-          <button key={k} onClick={() => exportReport(rows, k)}>
-            {k.toUpperCase()}
+        {["json", "csv", "md"].map((format) => (
+          <button key={format} onClick={() => exportReport(rows, format)}>
+            {format.toUpperCase()}
           </button>
         ))}
       </div>
@@ -48,24 +48,27 @@ export function Report({ rows }: { rows: Frame[] }) {
         <thead>
           <tr>
             <th>Measurement</th>
-            {groups.map(([r, ...rest]) => (
-              <th key={r.ID}>
-                {r.Config.Variant} · {r.Config.Method} · {r.Config.Instances}{" "}
-                {r.Config.Instances === 1 ? "app" : "apps"} · n=
+            {groups.map(([run, ...rest]) => (
+              <th key={run.ID}>
+                {run.Config.Variant} · {run.Config.Method} ·{" "}
+                {run.Config.Instances}{" "}
+                {run.Config.Instances === 1 ? "app" : "apps"} · n=
                 {rest.length + 1}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {fields.map((k) => (
-            <tr key={k}>
-              <td>{labels[k] ?? k}</td>
+          {fields.map((field) => (
+            <tr key={field}>
+              <td>{labels[field] ?? field}</td>
               {groups.map((group) => {
-                const values = group.map((r) => metric(r, k));
-                if (values.some((v) => v === null))
+                const values = group.map((run) => metric(run, field));
+                if (values.some((value) => value === null))
                   return <td key={group[0].ID}>N/A</td>;
-                const { mean, sd } = stats(values.filter((v) => v !== null));
+                const { mean, sd } = stats(
+                  values.filter((value) => value !== null),
+                );
                 return (
                   <td key={group[0].ID}>
                     {num(mean, 3)}
@@ -75,14 +78,20 @@ export function Report({ rows }: { rows: Frame[] }) {
               })}
             </tr>
           ))}
-          {["Cache hit ratio", "Error rate"].map((s, i) => (
-            <tr key={s}>
-              <td>{s}</td>
-              {groups.map((g) => (
-                <td key={g[0].ID}>
+          {["Cache hit ratio", "Error rate"].map((label, i) => (
+            <tr key={label}>
+              <td>{label}</td>
+              {groups.map((group) => (
+                <td key={group[0].ID}>
                   {pct(
-                    g.reduce((n, r) => n + (i ? r.Errors : r.Hits), 0),
-                    g.reduce((n, r) => n + (i ? r.Completed : r.Lookups), 0),
+                    group.reduce(
+                      (sum, run) => sum + (i ? run.Errors : run.Hits),
+                      0,
+                    ),
+                    group.reduce(
+                      (sum, run) => sum + (i ? run.Completed : run.Lookups),
+                      0,
+                    ),
                   )}
                 </td>
               ))}
@@ -90,29 +99,36 @@ export function Report({ rows }: { rows: Frame[] }) {
           ))}
           <tr>
             <td>First response after recovery · ms</td>
-            {groups.map((g) => (
-              <td key={g[0].ID}>
-                {g.map((r) => num(metric(r, "RecoveryMS"), 2)).join(" / ")}
+            {groups.map((group) => (
+              <td key={group[0].ID}>
+                {group
+                  .map((run) => num(metric(run, "RecoveryMS"), 2))
+                  .join(" / ")}
               </td>
             ))}
           </tr>
           {[
             "Gateway",
             ...Array.from(
-              new Set(rows.flatMap((r) => r.Nodes.map((n) => n.Name))),
+              new Set(
+                rows.flatMap((run) => run.Nodes.map((node) => node.Name)),
+              ),
             ),
             "Workers",
           ].map((name) => {
-            const samples = rows.map((r) => resourceSample(r, name));
-            if (name !== "Gateway" && !samples.some((u) => u && !u.Shared))
+            const samples = rows.map((run) => resourceSample(run, name));
+            if (
+              name !== "Gateway" &&
+              !samples.some((usage) => usage && !usage.Shared)
+            )
               return null;
             return (
               <tr key={name}>
                 <td>{name} · CPU / RSS</td>
-                {groups.map((g) => (
-                  <td key={g[0].ID}>
-                    {g
-                      .map((r) => usageText(resourceSample(r, name)))
+                {groups.map((group) => (
+                  <td key={group[0].ID}>
+                    {group
+                      .map((run) => usageText(resourceSample(run, name)))
                       .join(" · ")}
                   </td>
                 ))}
@@ -121,12 +137,12 @@ export function Report({ rows }: { rows: Frame[] }) {
           })}
         </tbody>
       </table>
-      {rows.map((r) => (
-        <details key={r.ID}>
+      {rows.map((run) => (
+        <details key={run.ID}>
           <summary>
-            {r.Config.Variant} · {r.State} · {r.ID}
+            {run.Config.Variant} · {run.State} · {run.ID}
           </summary>
-          <pre>{JSON.stringify({ ...r, Events: undefined }, null, 2)}</pre>
+          <pre>{JSON.stringify({ ...run, Events: undefined }, null, 2)}</pre>
         </details>
       ))}
     </section>
