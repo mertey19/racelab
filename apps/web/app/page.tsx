@@ -1,6 +1,6 @@
 "use client";
 import dynamic from "next/dynamic";
-import { Fragment, useEffect, useState, useCallback } from "react";
+import { useState, useCallback } from "react";
 import {
   QueryClient,
   QueryClientProvider,
@@ -46,17 +46,18 @@ import {
   variants,
   presets,
   pairs,
-  faults,
   methods,
-  policies,
   running,
   num,
   type Config,
-  type Frame,
   type Health,
   type HistoryRow,
 } from "./model";
-import { Console, Inspector, Metrics, Report, KV } from "./panels";
+import { Console, Inspector, Metrics, KV } from "./panels";
+import { Report } from "./report";
+import { HistoryPanel, useReplay } from "./history";
+import { ExperimentForm } from "./experiment-form";
+import { useExperimentStream } from "./use-experiment-stream";
 import Workspace from "./workspace";
 import { Brand } from "./workspace/summary";
 const Topology = dynamic(() => import("./topology"), {
@@ -91,265 +92,11 @@ const icons = [
   BookOpen,
   Settings2,
 ];
-const options = (list: Record<string, string>) =>
-  Object.entries(list).map(([k, v]) => (
-    <option key={k} value={k}>
-      {v}
-    </option>
-  ));
-const parameters = {
-  Instances: "App instances",
-  Stock: "Initial stock",
-  Total: "Total requests",
-  Users: "Concurrency",
-  Rate: "Target req/s",
-  Seconds: "Time cap · s",
-  Reads: "Reads · %",
-  Timeout: "Timeout · ms",
-  Seed: "Random seed",
-  RampUp: "Ramp up · s",
-  RampDown: "Ramp down · s",
-  Repeat: "Repetitions",
-  Warmup: "Warm-up · s",
-};
-const chaosFields = {
-  Delay: "Delay · ms",
-  FaultFor: "Duration · s",
-  Probability: "Failure · %",
-  FaultAt: "Start after · s",
-};
-type SetConfig = (v: Config) => void;
-function Form({
-  c,
-  set,
-  limit,
-  chaos = false,
-}: {
-  c: Config;
-  set: SetConfig;
-  limit: number;
-  chaos?: boolean;
-}) {
-  const part = chaos ? chaosFields : parameters;
-  return (
-    <div className={chaos ? "form" : "form configuration"}>
-      {chaos ? (
-        <>
-          <label>
-            Application-level fault
-            <select
-              value={c.Fault}
-              onChange={(e) => set({ ...c, Fault: e.target.value })}
-            >
-              <option value="">None</option>
-              {options(faults)}
-            </select>
-          </label>
-          <label>
-            Target
-            <select
-              value={c.Target}
-              onChange={(e) => set({ ...c, Target: +e.target.value })}
-            >
-              {[0, 1, 2].slice(0, c.Instances).map((i) => (
-                <option value={i} key={i}>
-                  app-0{i + 1}
-                </option>
-              ))}
-            </select>
-          </label>
-        </>
-      ) : (
-        <>
-          <h4>
-            <Network />
-            Architecture
-          </h4>
-          <label>
-            Reservation strategy
-            <select
-              value={c.Method}
-              onChange={(e) => set({ ...c, Method: e.target.value })}
-            >
-              {options(methods)}
-            </select>
-          </label>
-          <label>
-            Load balancer
-            <select
-              value={c.Policy}
-              onChange={(e) => set({ ...c, Policy: e.target.value })}
-            >
-              {options(policies)}
-            </select>
-          </label>
-          <label>
-            Traffic pattern
-            <select
-              value={c.Pattern}
-              onChange={(e) => set({ ...c, Pattern: e.target.value })}
-            >
-              {["constant", "ramp", "spike", "burst", "steps", "sine"].map(
-                (s) => (
-                  <option key={s}>{s}</option>
-                ),
-              )}
-            </select>
-          </label>
-          <label className="cache-switch">
-            Use Redis for reads
-            <span>
-              <input
-                type="checkbox"
-                checked={c.Cache}
-                onChange={(e) => set({ ...c, Cache: e.target.checked })}
-              />
-              {c.Cache ? "Enabled" : "Disabled"}
-            </span>
-          </label>
-        </>
-      )}
-      {Object.entries(part).map(([key, label]) => (
-        <Fragment key={key}>
-          {!chaos && key === "Stock" && (
-            <h4>
-              <Activity />
-              Workload
-            </h4>
-          )}
-          {!chaos && key === "Timeout" && (
-            <h4>
-              <SlidersHorizontal />
-              Run settings
-            </h4>
-          )}
-          <label className={key === "Instances" ? "instances" : undefined}>
-            {label}
-            {key === "Users" ? " · max " + limit : ""}
-            <input
-              type="number"
-              value={Number(c[key as keyof Config])}
-              onChange={(e) =>
-                set({
-                  ...c,
-                  [key]: +e.target.value,
-                  ...(key === "Instances"
-                    ? {
-                        Target: Math.max(
-                          0,
-                          Math.min(c.Target, +e.target.value - 1),
-                        ),
-                      }
-                    : {}),
-                })
-              }
-            />
-          </label>
-          {key === "Instances" &&
-            c.Policy === "weighted" &&
-            c.Weights.map((w, i) => (
-              <label key={i} className="weight">
-                App {i + 1} weight
-                <input
-                  type="number"
-                  value={w}
-                  onChange={(e) =>
-                    set({
-                      ...c,
-                      Weights: c.Weights.map((v, j) =>
-                        j === i ? +e.target.value : v,
-                      ),
-                    })
-                  }
-                />
-              </label>
-            ))}
-        </Fragment>
-      ))}
-    </div>
-  );
-}
-function useStream() {
-  const [f, set] = useState<Frame>(),
-    [online, connect] = useState(false),
-    [samples, save] = useState<Frame[]>([]);
-  useEffect(() => {
-    let closed = false,
-      retry = 0,
-      ws: WebSocket,
-      timer: number;
-    let observedID = "";
-    const update = (next: Frame) => {
-      const sample = { ...next, Events: (next.Events ?? []).slice(-12) };
-      // Rehydrate sparklines when opening a completed or in-progress experiment.
-      if (next.ID && next.ID !== observedID && next.Seq > 1) {
-        api<Frame[]>("experiments/" + next.ID + "/replay")
-          .then((history) => {
-            if (closed || observedID !== next.ID) return;
-            save((recent) =>
-              Array.from(
-                new Map(
-                  [...history, ...recent.filter((r) => r.ID === next.ID)].map(
-                    (r) => [r.Seq, r],
-                  ),
-                ).values(),
-              )
-                .sort((a, b) => a.Seq - b.Seq)
-                .slice(-600),
-            );
-          })
-          .catch((error) => console.warn("Trend history unavailable", error));
-      }
-      observedID = next.ID;
-      set(next);
-      if (next.ID)
-        save((prev) =>
-          prev.at(-1)?.ID !== next.ID
-            ? [sample]
-            : prev.at(-1)?.Seq === next.Seq
-              ? prev
-              : [...prev.slice(-599), sample],
-        );
-    };
-    const open = () => {
-      ws = new WebSocket(
-        (location.protocol === "https:" ? "wss://" : "ws://") +
-          location.host +
-          "/ws/v1/metrics",
-      );
-      ws.onopen = () => {
-        connect(true);
-        retry = 0;
-      };
-      ws.onmessage = (e) => update(JSON.parse(e.data));
-      ws.onclose = () => {
-        if (!closed) {
-          connect(false);
-          timer = window.setTimeout(open, Math.min(10000, 500 * 2 ** retry++));
-        }
-      };
-    };
-    open();
-    const poll = setInterval(() => {
-      if (ws.readyState !== 1)
-        api<Frame>("metrics")
-          .then(update)
-          .catch(() => connect(false));
-    }, 1500);
-    return () => {
-      closed = true;
-      clearTimeout(timer);
-      clearInterval(poll);
-      ws.close();
-    };
-  }, []);
-  return { f, online, samples };
-}
 function Laboratory() {
-  const { f: live, online, samples } = useStream();
+  const { f: live, online, samples } = useExperimentStream();
   const health = useQuery({
     queryKey: ["health"],
-    queryFn: () => api<Health>("health"),
+    queryFn: ({ signal }) => api<Health>("health", undefined, signal),
     refetchInterval: 5000,
     retry: 1,
   });
@@ -365,34 +112,28 @@ function Laboratory() {
     [dismissed, dismiss] = useState(""),
     [config, configure] = useState<Config>(),
     [pair, compare] = useState(Object.keys(pairs)[0]);
-  const [frames, replay] = useState<Frame[]>([]),
-    [pos, jump] = useState(0),
-    [playing, play] = useState(false),
-    [speed, adjust] = useState(1),
-    [offset, change] = useState(0);
+  const {
+    frames,
+    replay,
+    pos,
+    jump,
+    playing,
+    play,
+    speed,
+    adjust,
+    loadReplay,
+    closeReplay,
+  } = useReplay();
+  const [offset, change] = useState(0);
   const f = frames[pos] ?? live;
   const c = config ?? health.data?.Defaults;
   const history = useQuery({
     queryKey: ["history", offset],
-    queryFn: () => api<HistoryRow[]>("experiments?offset=" + offset),
+    queryFn: ({ signal }) =>
+      api<HistoryRow[]>("experiments?offset=" + offset, undefined, signal),
     enabled: [6, 8, 9].includes(page),
     refetchInterval: 2000,
   });
-  useEffect(() => {
-    if (!playing || !frames[pos]) return;
-    const t = setTimeout(
-      () => {
-        if (pos >= frames.length - 1) play(false);
-        else jump(pos + 1);
-      },
-      Math.max(
-        50,
-        (1000 * ((frames[pos + 1]?.Elapsed ?? 0) - frames[pos].Elapsed)) /
-          speed,
-      ),
-    );
-    return () => clearTimeout(t);
-  }, [playing, pos, frames, speed]);
   const perform = useCallback(async (fn: () => Promise<void>) => {
     busy(true);
     alert("");
@@ -422,8 +163,7 @@ function Laboratory() {
   const navigate = (i: number) => {
     go(i);
     setClassic(false);
-    replay([]);
-    play(false);
+    closeReplay();
     present(false);
     if (innerWidth <= 900) collapse(true);
   };
@@ -462,12 +202,15 @@ function Laboratory() {
       Stock: 3000,
     });
   const openReplay = (id: string) =>
+    perform(() => loadReplay(id, () => navigate(0)));
+  const reset = (id: string) =>
     perform(async () => {
-      const data = await api<Frame[]>("experiments/" + id + "/replay");
-      if (!data.length) throw Error("No retained frames");
+      const { ID } = await api<{ ID: string }>(
+        "experiments/" + id + "/reset",
+        {},
+      );
+      await api("experiments/" + ID + "/start", {});
       navigate(0);
-      replay(data);
-      jump(0);
     });
   const entries = history.data ?? [];
   const timeline = (frames.length ? frames.slice(0, pos + 1) : samples).slice(
@@ -540,7 +283,9 @@ function Laboratory() {
     .reverse()
     .map((r) => r.Result!);
   const ready = !active && !pending && !!health.data;
-  const form = <Form c={c} set={configure} limit={health.data?.Limit ?? 0} />;
+  const form = (
+    <ExperimentForm c={c} set={configure} limit={health.data?.Limit ?? 0} />
+  );
   const experimentButton = frames.length ? null : (
     <button className="primary" disabled={!ready} onClick={() => start(c)}>
       <Play />
@@ -944,7 +689,7 @@ function Laboratory() {
                     Database delay affects writes. Worker controls affect queued
                     reservations.
                   </p>
-                  <Form c={c} limit={256} set={configure} chaos />
+                  <ExperimentForm c={c} limit={256} set={configure} chaos />
                   <div className="row">
                     <button
                       className="primary"
@@ -1048,61 +793,17 @@ function Laboratory() {
                 </>
               )}
               {page === 9 && (
-                <>
-                  <p>
-                    Open a run for measurements and exports. Replay uses the
-                    most recent 600 snapshots with up to 12 recent events per
-                    intermediate frame.
-                  </p>
-                  {!entries.length && <p>No saved runs on this page.</p>}
-                  {entries.map((r) => (
-                    <details key={r.ID}>
-                      <summary>
-                        {new Date(r.Created).toLocaleString()} · {r.Config.Name}{" "}
-                        · {r.Config.Method} · {r.State}
-                      </summary>
-                      {r.Result && (
-                        <>
-                          <div className="row">
-                            <button onClick={() => openReplay(r.ID)}>
-                              Replay
-                            </button>
-                            <button
-                              disabled={!ready}
-                              onClick={() =>
-                                perform(async () => {
-                                  const { ID } = await api<{ ID: string }>(
-                                    "experiments/" + r.ID + "/reset",
-                                    {},
-                                  );
-                                  await api("experiments/" + ID + "/start", {});
-                                  navigate(0);
-                                })
-                              }
-                            >
-                              Reset and run again
-                            </button>
-                          </div>
-                          <Report rows={[r.Result]} />
-                        </>
-                      )}
-                    </details>
-                  ))}
-                  <div className="row">
-                    <button
-                      disabled={!offset}
-                      onClick={() => change(offset - 50)}
-                    >
-                      Previous
-                    </button>
-                    <button
-                      disabled={entries.length < 50}
-                      onClick={() => change(offset + 50)}
-                    >
-                      Next
-                    </button>
-                  </div>
-                </>
+                <HistoryPanel
+                  {...{
+                    entries,
+                    ready,
+                    pending,
+                    openReplay,
+                    reset,
+                    offset,
+                    change,
+                  }}
+                />
               )}
               {page === 10 && (
                 <>

@@ -75,7 +75,8 @@ export type Frame = Dist & {
   Workers?: { Connected: number; Target: number; Limit: number; Usage?: Usage };
   WorkerQueries: number;
   FaultTarget: number;
-  RecoveryMS?: number;
+  FaultCleared?: string;
+  RecoveryMS?: number | null;
   ID: string;
   Config: Config;
   State: string;
@@ -123,15 +124,20 @@ export type Health = {
   Defaults: Config;
 };
 export const running = (f: Frame) => ["running", "draining"].includes(f.State);
-export const num = (n: number, d = 0) =>
-  n.toLocaleString("en-US", { maximumFractionDigits: d });
+export const validMeasurement = (n: unknown): n is number =>
+  typeof n === "number" && Number.isFinite(n) && n >= 0;
+export const num = (n: number | null | undefined, d = 0) =>
+  typeof n === "number" && Number.isFinite(n)
+    ? n.toLocaleString("en-US", { maximumFractionDigits: d })
+    : "N/A";
 export function resourceSample(f: Frame, name: string) {
   if (name === "Gateway") return f.Gateway;
   if (name === "Workers") return f.Workers?.Usage;
   return f.Nodes.find((n) => n.Name === name)?.Usage;
 }
 export function usageText(u?: Usage) {
-  if (!u) return "N/A";
+  if (!u || !validMeasurement(u.CPUPercent) || !validMeasurement(u.RSSBytes))
+    return "N/A";
   return (
     num(u.CPUPercent, 1) +
     "% / " +
@@ -141,19 +147,29 @@ export function usageText(u?: Usage) {
   );
 }
 export const pct = (a: number, b: number) =>
-  b ? num((100 * a) / b, 1) + "%" : "N/A";
-export async function api<T>(path: string, data?: unknown): Promise<T> {
-  const r = await fetch(
-    "/api/v1/" + path,
-    data !== undefined
-      ? {
+  validMeasurement(a) && validMeasurement(b) && b > 0
+    ? num((100 * a) / b, 1) + "%"
+    : "N/A";
+export async function api<T>(
+  path: string,
+  data?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const timeout = AbortSignal.timeout(15000);
+  const r = await fetch("/api/v1/" + path, {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    ...(data === undefined
+      ? {}
+      : {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(data),
-        }
-      : {},
-  );
-  if (!r.ok) throw Error((await r.json()).error || "HTTP " + r.status);
+        }),
+  });
+  if (!r.ok) {
+    const body = await r.json().catch(() => null);
+    throw Error(body?.error || "HTTP " + r.status);
+  }
   return r.json();
 }
 type View = {
@@ -324,27 +340,46 @@ export const fields = [
   "Retries",
   "Elapsed",
 ] as const;
-export function exportReport(rows: Frame[], format: string) {
-  const keys = ["ID", "Variant", ...fields];
+type MetricKey = (typeof fields)[number] | "RecoveryMS";
+export function metric(r: Frame, key: MetricKey) {
+  const value = r[key];
+  if (!validMeasurement(value)) return null;
+  if (key === "Recovery" && !r.FaultCleared && !validMeasurement(r.RecoveryMS))
+    return null;
+  if (
+    key === "QueueMS" &&
+    (r.Config.Method !== "queue" ||
+      !validMeasurement(r.Processed) ||
+      !r.Processed)
+  )
+    return null;
+  if (["P50", "P95", "P99", "Mean"].includes(key) && !r.Completed) return null;
+  return value;
+}
+export function serializeReport(rows: Frame[], format: string) {
+  if (format === "json") return JSON.stringify(rows, null, 2);
+  const columns = [...fields, "RecoveryMS"] as const;
+  const keys = ["ID", "Variant", ...columns];
   const table = rows.map((r) => [
     r.ID,
     r.Config.Variant,
-    ...fields.map((k) => r[k]),
+    ...columns.map((k) => metric(r, k) ?? "N/A"),
   ]);
-  const text =
-    format === "json"
-      ? JSON.stringify(rows, null, 2)
-      : format === "md"
-        ? [
-            "# RaceLab measurements",
-            "",
-            keys.join(" | "),
-            keys.map(() => "---").join(" | "),
-            ...table.map((r) => r.join(" | ")),
-          ].join("\n")
-        : [keys, ...table]
-            .map((r) => r.map((v) => JSON.stringify(v)).join(","))
-            .join("\r\n");
+  return format === "md"
+    ? [
+        "# RaceLab measurements",
+        "",
+        keys.join(" | "),
+        keys.map(() => "---").join(" | "),
+        ...table.map((r) => r.join(" | ")),
+      ].join("\n")
+    : [keys, ...table]
+        .map((r) => r.map((v) => JSON.stringify(v)).join(","))
+        .join("\r\n");
+}
+
+export function exportReport(rows: Frame[], format: string) {
+  const text = serializeReport(rows, format);
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
   a.download = "racelab-" + rows[0].ID.slice(0, 8) + "." + format;

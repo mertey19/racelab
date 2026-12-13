@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   variants,
+  metric,
+  serializeReport,
   stats,
   pct,
   running,
@@ -49,5 +51,32 @@ describe("workloads", () => {
   });
   it("provides ten distinct workload names", () => {
     expect(new Set(presets.map((p) => p[0])).size).toBe(10);
+  });
+});
+describe("unavailable measurements", () => {
+  const row = {
+    ID: "A",
+    Config: { Method: "atomic", Variant: "A" },
+    Completed: 42,
+    Confirmed: 3,
+    QueueMS: 0,
+    Recovery: 0,
+  } as Frame;
+  it.each([null, undefined, NaN, Infinity, -1, "15", 0, 15.4])(
+    "checks recovery %s without coercion",
+    (value) => {
+      const frame = { ...row, RecoveryMS: value } as Frame;
+      const expected = value === 0 || value === 15.4 ? value : null;
+      expect(metric(frame, "RecoveryMS")).toBe(expected);
+      expect(metric(frame, "Recovery")).toBe(expected === null ? null : 0);
+    },
+  );
+  it("exports unavailable metrics without changing real counts or raw JSON", () => {
+    const csv = serializeReport([row], "csv");
+    expect(csv).toContain('"A","A",42,3');
+    expect(csv).toMatch(/,"N\/A"$/);
+    expect(serializeReport([row], "md")).toContain("A | A | 42 | 3 | N/A");
+    expect(JSON.parse(serializeReport([row], "json"))).toEqual([row]);
+    expect(metric(row, "QueueMS")).toBeNull();
   });
 });
