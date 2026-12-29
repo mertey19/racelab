@@ -2,7 +2,7 @@ import { assertRecovery, nonnegative } from "./metrics.mjs";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 async function call(path, body) {
-  const r = await fetch("http://127.0.0.1:8080/api/v1/" + path, {
+  const response = await fetch("http://127.0.0.1:8080/api/v1/" + path, {
     signal: AbortSignal.timeout(10000),
     redirect: "error",
     ...(body
@@ -13,8 +13,8 @@ async function call(path, body) {
         }
       : {}),
   });
-  const data = await r.json();
-  assert.ok(r.ok, JSON.stringify(data));
+  const data = await response.json();
+  assert.ok(response.ok, JSON.stringify(data));
   return data;
 }
 async function finish(id) {

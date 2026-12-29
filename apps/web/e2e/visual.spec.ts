@@ -48,13 +48,13 @@ test("viewport audit", async ({ page, request }) => {
         ).map((n) => n.getBoundingClientRect());
         return {
           fps: document.querySelector(".mapbar small")?.textContent,
-          overlap: labels.some((a, i) =>
+          overlap: labels.some((label, index) =>
             labels
-              .slice(i + 1)
+              .slice(index + 1)
               .some(
                 (b) =>
-                  Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
-                  Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1,
+                  Math.min(label.right, b.right) - Math.max(label.left, b.left) > 1 &&
+                  Math.min(label.bottom, b.bottom) - Math.max(label.top, b.top) > 1,
               ),
           ),
           overflow: document.body.scrollWidth > innerWidth,

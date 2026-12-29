@@ -19,16 +19,16 @@ export function Mini({
       preserveAspectRatio="none"
       aria-hidden
     >
-      {values.map((v, i) => {
-        const height = Math.max(1, (v / max) * 43);
+      {values.map((value, index) => {
+        const height = Math.max(1, (value / max) * 43);
         return (
           <rect
-            key={i}
-            x={w * i}
+            key={index}
+            x={w * index}
             y={46 - height}
             width={Math.min(10, w * 0.7)}
             height={height}
-            fill={marker === i ? "var(--hot)" : color}
+            fill={marker === index ? "var(--hot)" : color}
             rx=".6"
           />
         );
@@ -219,17 +219,17 @@ export function Timeline({
                         fill="url(#track-hatch)"
                       />
                     ))}
-                  {values.map((sample, i) => {
+                  {values.map((sample, index) => {
                     const H = ((sample[j] ?? 0) / max) * 33;
                     return H > 0 ? (
                       <rect
-                        key={i}
-                        x={dx * (i + 0.5) - Math.min(dx * 0.39, 9)}
+                        key={index}
+                        x={dx * (index + 0.5) - Math.min(dx * 0.39, 9)}
                         y={y - H}
                         height={H}
                         width={Math.min(dx * 0.78, 18)}
                         fill={
-                          i > cursor
+                          index > cursor
                             ? "var(--future)"
                             : j === 1
                               ? "var(--ice)"

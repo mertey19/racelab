@@ -302,7 +302,7 @@ function Plan({ units, links }: Graph) {
   return (
     <div className="plan">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-        {links.map(({ a, b, color, flow }, i) => {
+        {links.map(({ a, b, color, flow }, index) => {
           const [x, y] = positions.get(a.name)!,
             [tx, ty] = positions.get(b.name)!;
           const d =
@@ -311,7 +311,7 @@ function Plan({ units, links }: Graph) {
               : `M${x} ${y} C${x} ${(y + ty) / 2} ${tx} ${(y + ty) / 2} ${tx} ${ty}`;
           return (
             <path
-              key={i}
+              key={index}
               d={d}
               fill="none"
               stroke={color}
@@ -453,9 +453,9 @@ export default function Topology({
                 intensity={1.6}
               />
 
-              {topology.links.map((link, i) => (
+              {topology.links.map((link, index) => (
                 <Line
-                  key={i}
+                  key={index}
                   points={route(link).getPoints(30)}
                   color={link.color}
                   lineWidth={link.flow ? 1.8 : 1.35}

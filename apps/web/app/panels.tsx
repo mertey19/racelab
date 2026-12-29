@@ -194,8 +194,8 @@ export function Metrics({
 }) {
   return (
     <div className="metrics">
-      {metrics.map(({ title, icon: Icon, color, unit, value }, i) => {
-        const reading = i === 0 && !running(frame) ? frame.RPS : value(frame);
+      {metrics.map(({ title, icon: Icon, color, unit, value }, index) => {
+        const reading = index === 0 && !running(frame) ? frame.RPS : value(frame);
         const series = samples
           .slice(-50)
           .map(value)
@@ -215,9 +215,9 @@ export function Metrics({
             </small>
             <div className="figure">
               <b>
-                {reading == null ? "—" : num(reading, i === 1 ? 2 : 1)}
+                {reading == null ? "—" : num(reading, index === 1 ? 2 : 1)}
                 {reading != null && unit === "%" ? "%" : ""}
-                {i === 3 ? <em> / {frame.Nodes.length}</em> : null}
+                {index === 3 ? <em> / {frame.Nodes.length}</em> : null}
               </b>
               {reading != null && unit !== "%" && <small>{unit}</small>}
             </div>
@@ -525,12 +525,12 @@ export function Console({
     <section className={"console " + (open ? "" : "closed")}>
       <div className="tabs">
         <SquareTerminal />
-        {tabs.map((label, i) => (
+        {tabs.map((label, index) => (
           <button
             key={label}
-            className={i === tab ? "active" : ""}
+            className={index === tab ? "active" : ""}
             onClick={() => {
-              setTab(i);
+              setTab(index);
               setOpen(true);
               setEntry(null);
             }}
@@ -569,11 +569,11 @@ export function Console({
           ) : (
             <>
               {trace && rows[0] && <Waterfall event={rows[0]} />}
-              {rows.map((event, i) => (
+              {rows.map((event, index) => (
                 <button
                   disabled={!event.TraceID}
                   className="log"
-                  key={i}
+                  key={index}
                   onClick={() => setEntry(event)}
                 >
                   <time>

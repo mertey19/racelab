@@ -23,8 +23,8 @@ export function Brand() {
 export function Values({ rows }: { rows: [ReactNode, ReactNode][] }) {
   return (
     <div className="values">
-      {rows.map(([label, value], i) => (
-        <div key={i}>
+      {rows.map(([label, value], index) => (
+        <div key={index}>
           <span>{label}</span>
           <b>{value}</b>
         </div>

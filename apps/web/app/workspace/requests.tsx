@@ -53,9 +53,9 @@ export function Requests({
               </tr>
             </thead>
             <tbody>
-              {events.map((event, i) => (
+              {events.map((event, index) => (
                 <tr
-                  key={event.RequestID || i}
+                  key={event.RequestID || index}
                   className={event === entry ? "chosen" : ""}
                   tabIndex={0}
                   onClick={() => setSelectedRequestId(event.RequestID)}
